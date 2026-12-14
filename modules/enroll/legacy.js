@@ -817,7 +817,24 @@ function showSeasonStep(){
   $R.getElementById('gateSeasonStep').style.display='block';
   $R.getElementById('gateErr').textContent='';
 }
+// 시즌(모집반)을 바꾸면 앞 시즌에서 불러온 자료·결과·안내 문구를 모두 비운다
+function resetSeasonWork(){
+  STATE.daily=null; STATE.master=null; STATE.receipt=null; STATE.result=null;
+  STATE.winterLedger=null; STATE.zeroLedger=null;
+  WINR=null; _sbState=null;
+  $R.querySelectorAll('#loadStatus .stled').forEach(el=>el.classList.remove('on'));
+  const E=id=>$R.getElementById(id);
+  ['gsNote','winRegOut','winTestOut','winDashOut','winDashNote','wbApplyNote','winWbApplyNote','enApplyNote','zeroTabOut','warnBox']
+    .forEach(id=>{ const el=E(id); if(el) el.innerHTML=''; });
+  ['winDashTable','winReportTable','wbTable','winWbTable','enTable','zeroJangBox']
+    .forEach(id=>{ const el=E(id); if(el) el.innerHTML=''; });
+  ['winDash','winHero','winTiles','zeroJangBox','wbPanel','winWbPanel','enPanel']
+    .forEach(id=>{ const el=E(id); if(el) el.style.display='none'; });
+  const sids=E('winRegSids'); if(sids) sids.value='';
+  try{ checkReady(); }catch(e){}
+}
 async function enterSeason(sn){
+  resetSeasonWork();
   setSeason(sn);
   $R.getElementById('gate').style.display='none';
   $R.getElementById('app').style.display='block';
