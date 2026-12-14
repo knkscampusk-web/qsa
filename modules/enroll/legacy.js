@@ -1902,8 +1902,8 @@ $R.getElementById('cfgBillMonth').addEventListener('input',syncBaselineFields);
  * 시즌이 해를 넘기므로(10월~이듬해 1월) 개강일 연도를 기준으로 연도를 정한다. */
 const WIN_COURSES=['고1 과정','고2 과정'];
 // ── 시즌제로 (윈터와 같은 흐름: 접수대장 + 경영지원 일일명단) ──
-const ZERO_COURSES=['우선선발 전형','선착순 전형','수학만 전형','특별 전형','유시험 전형'];
-const ZERO_RECEIPT=['우선선발 전형','선착순 전형','특별 전형','유시험 전형'];
+const ZERO_COURSES=['OnTact 기숙','우선선발 전형','선착순 전형','특별 전형','유시험 전형'];   // 2027Zero 시트 행 순서·이름 그대로
+const ZERO_RECEIPT=['OnTact 기숙','우선선발 전형','선착순 전형','특별 전형','유시험 전형'];
 const ZERO_JANG=['수100+기100','수100+기50','수100+독100','수100','수85','수50','수30','수10'];
 const ZERO_RAW_COLS=['날짜','구분','학년','계열','반','접수','접수 계',
   '등록-남','환불-남','등록-여','환불-여','합격','합격계','등록인원','누적남','누적여','작성자','장학등록','장학환불'];
@@ -1913,7 +1913,8 @@ const isWL=s=>['윈터','시즌제로'].includes(s||_seasonNow());
 // 내역 → 시즌제로 여부·구분 (전형은 내역에 없으므로 접수대장에서 수험번호로 붙인다)
 function zeroParseTerm(term){
   const t=String(term||'');
-  if(/윈터/.test(t) || !/시즌\s*(제로|zero)|season\s*zero/i.test(t)) return null;
+  // 강대OnTact 기숙도 시즌제로 등록현황에 함께 잡는다(접수대장 '강대OnTact 기숙' · 전형 'OnTact 전형')
+  if(/윈터/.test(t) || !/시즌\s*(제로|zero)|season\s*zero|on\s*tact|온택트/i.test(t)) return null;
   const mk=t.match(/_\s*(선금|잔금|완납)/);
   return { course:'', kind: mk? mk[1] : '', raw:t };
 }
@@ -2745,7 +2746,7 @@ async function zeroRosterRun(date, note){
     for(let r=1;r<rows.length;r++){
       const row=rows[r]||[];
       const sid=String(row[Ix.sid]==null?'':row[Ix.sid]).replace(/\s/g,''); if(!sid) continue;
-      let course=String(row[Ix.과정]||'').trim(); if(/수학만/.test(course)) course='수학만 전형';
+      let course=String(row[Ix.과정]||'').trim(); if(/on\s*tact|온택트/i.test(course)) course='OnTact 기숙';   // 접수대장 'OnTact 전형' → 시트 행 'OnTact 기숙'
       const jv=String(row[Ix.장학]||'').trim(), jl=jangOf(jv); if(jv && !jl) unknownJang.add(jv);
       info[sid]={ course, sex:String(row[Ix.성별]||'').trim()==='남'?'M':'F', pre:winYmd(row[Ix.선금],sy), jang:jl };
       if(winYmd(row[Ix.접수],sy)===date){
