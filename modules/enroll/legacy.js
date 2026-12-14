@@ -255,7 +255,7 @@ async function winWbPreview(mode){
       const kind = mode==='ref' ? '환불' : (x.kind||'');     // 못 읽으면 비워둔다 — 추측해서 기입하지 않는다
       const label = mode==='ref' ? '환불' : (x.conv ? '완납전환' : kind||'');
       const cols = Z
-        ? (kind==='환불' ? ['D','E'] : (kind==='완납'||kind==='선금') ? ['B'] : [])     // 시즌제로: 1차(1월)분 한 칸
+        ? (kind==='환불' ? ['D','E'] : kind==='등록' ? ['B'] : [])     // 시즌제로: 등록 → 1차(1월)분 한 칸
         : (kind==='환불' ? ['D','E'] : kind==='완납' ? ['B','C'] : kind==='잔금' ? ['C'] : kind==='선금' ? ['B'] : []);
       const need = cols.filter(c=>c!=='E');
       const taken = !f ? [] : need.filter(c=>f[c]);
@@ -690,7 +690,9 @@ async function buildWinterDailyFromSb(date){
   const _lumpSids=new Set(regs.filter(p=>{
     const w=winParseTerm(p.내역)||{}; return w.kind==='완납' && p._conv!==true;
   }).map(p=>norm(p.수험번호)));
+  const _seenZ=new Set();
   const regs2=regs.filter(p=>{
+    if(isZero()){ const k=norm(p.수험번호); if(_seenZ.has(k)) return false; _seenZ.add(k); return true; }   // 같은 사람 여러 줄 → 1회
     const w=winParseTerm(p.내역)||{};
     return !(w.kind==='선금' && _lumpSids.has(norm(p.수험번호)));
   });
@@ -698,7 +700,7 @@ async function buildWinterDailyFromSb(date){
   const reg=regs2.map(p=>{ const w=winParseTerm(p.내역)||{};
     // 완납전환은 내역이 '_완납'으로 와서 당일 완납과 구분되지 않는다.
     // 경영지원이 보내는 _conv 플래그가 유일한 판정 근거다(true = 선금 냈던 사람의 잔금 납부).
-    const conv = (p._conv===true);
+    const conv = !isZero() && (p._conv===true);   // 완납전환은 윈터만
     const kind = conv ? '잔금' : w.kind;
     return { sid:norm(p.수험번호), name:p.이름, ban:p.반, cohort:p.내역,
              course:w.course, kind, conv, lump:(p._lump===true), isOut:(p._isOut===true),
@@ -1741,7 +1743,8 @@ function setSeason(s){
     T('wlTestTitle','시즌제로 시트 연결 테스트');
     T('wlTestDesc','시즌제로 접수대장을 읽어오기만 합니다. 시트에 아무것도 쓰지 않아요.');
     T('wlRegTitle','시즌제로 등록 기입 (테스트)');
-    T('wlRegDesc','수험번호를 적으면 시즌제로 접수대장에 기준일을 씁니다 — <b>선금·완납</b>→1차(1월)분, <b>환불</b>→환불 + 등록의사X ‘ㅇ’, <b>등록포기</b>→등록의사X ‘ㅇ’만, <b>잔금</b>은 쓸 칸이 없어 건너뜁니다. 값은 날짜로 들어가고 <b>12/11</b> 형태로 보입니다. 이미 값이 있는 칸은 건드리지 않아요.'); }
+    T('wlRegDesc','수험번호를 적으면 시즌제로 접수대장에 기준일을 씁니다 — <b>등록</b>→1차(1월)분, <b>환불</b>→환불 + 등록의사X ‘ㅇ’, <b>등록포기</b>→등록의사X ‘ㅇ’만. 값은 날짜로 들어가고 <b>12/11</b> 형태로 보입니다. 이미 값이 있는 칸은 건드리지 않아요.');
+    T('winRegKind','<option>등록</option><option>환불</option><option>등록포기</option>'); }
   syncSeasonTexts(s);
 }
 function RLPFX(season){ const s=season||_seasonNow(); return s==='윈터' ? 'winter_' : s==='시즌제로' ? 'zero_' : ''; }
@@ -1915,8 +1918,8 @@ function zeroParseTerm(term){
   const t=String(term||'');
   // 강대OnTact 기숙도 시즌제로 등록현황에 함께 잡는다(접수대장 '강대OnTact 기숙' · 전형 'OnTact 전형')
   if(/윈터/.test(t) || !/시즌\s*(제로|zero)|season\s*zero|on\s*tact|온택트/i.test(t)) return null;
-  const mk=t.match(/_\s*(선금|잔금|완납)/);
-  return { course:'', kind: mk? mk[1] : '', raw:t };
+  // 시즌제로·정규는 선금/잔금/완납 개념이 없다 — 납부는 전부 '등록'
+  return { course:'', kind:'등록', raw:t };
 }
 const wlLedger=()=> isZero()? STATE.zeroLedger : STATE.winterLedger;
 const setWlLedger=v=>{ if(isZero()) STATE.zeroLedger=v; else STATE.winterLedger=v; };
