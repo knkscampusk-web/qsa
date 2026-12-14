@@ -151,7 +151,7 @@ async function sbUnpaidByBan(assign, banList){
   const nsid=v=>String(v==null?'':v).replace(/\s/g,'');
   const act=p=>p.status==='active'&&(p.환불금액||0)===0;
   // 정규 미납에 윈터·시즌제로가 섞이지 않게 거른다(경영지원이 해당 내역을 체크하면 들어온다)
-  const other=t=>/윈터|시즌제로|\[\s*\d{2}\s*학년도\s*\]/.test(String(t||''));
+  const other=t=>/윈터|제로|zero|on\s*tact|온택트|\[\s*\d{2}\s*학년도\s*\]/i.test(String(t||''));   // 시즌제로 내역은 '제로1월' 형태
   const currIds=new Set(pays.filter(p=>act(p)&&curr.includes(p.내역)&&!other(p.내역)).map(p=>nsid(p.수험번호)));
   const prevIds=new Set(pays.filter(p=>act(p)&&prev.includes(p.내역)&&!other(p.내역)).map(p=>nsid(p.수험번호)));
   const perBan={}; let 총계=0; const 미매칭=[];
@@ -189,7 +189,7 @@ async function buildDailyFromSb(date){
   const dateOf=p=>(p.uploadedDate||p.결제일자);
   // 정규 명단에서 다른 시즌(윈터·시즌제로)을 제외한다.
   // 그쪽 내역에는 '[27학년도]' 같은 학년도 표기가 붙고 정규에는 붙지 않는다.
-  const other=t=>/윈터|시즌제로|\[\s*\d{2}\s*학년도\s*\]/.test(String(t||''));
+  const other=t=>/윈터|제로|zero|on\s*tact|온택트|\[\s*\d{2}\s*학년도\s*\]/i.test(String(t||''));   // 시즌제로 내역은 '제로1월' 형태
   // 신규 판정: 이전 월 기수(prevTerms)에 이미 납부기록 있으면 신규 아님
   const prevIds=new Set(pays.filter(p=>p.status==='active'&&prevTerms.includes(p.내역)).map(p=>p.수험번호));
   // 등록: 그날 uploadedDate 이면 등록. 당일퇴소(status='퇴소', _isOut)도 '그날 등록한 사실'은 그대로 카운트.
@@ -714,7 +714,11 @@ async function buildWinterDailyFromSb(date){
     .map(r=>{ const w=winParseTerm(r.내역)||{};
       return { sid:norm(r.수험번호), name:r.이름, cohort:r.내역, course:w.course, kind:w.kind, jang:r.장학 };
     });
-  return { reg, ref, fileDate:date, winter:true, season:_seasonNow() };
+  // 그날 들어온 납부 중 이 시즌으로 안 잡힌 내역 이름(확인용) — 내역 이름이 예상과 다를 때 바로 보이게
+  const otherTerms={};
+  pays.filter(p=>dateOf(p)===date && p.status!=='취소' && p.status!=='void' && !winParseTerm(p.내역))
+    .forEach(p=>{ const t=String(p.내역||'(빈 내역)').trim(); otherTerms[t]=(otherTerms[t]||0)+1; });
+  return { reg, ref, fileDate:date, winter:true, season:_seasonNow(), otherTerms };
 }
 
 async function loadSbState(){
@@ -1917,7 +1921,8 @@ const isWL=s=>['윈터','시즌제로'].includes(s||_seasonNow());
 function zeroParseTerm(term){
   const t=String(term||'');
   // 강대OnTact 기숙도 시즌제로 등록현황에 함께 잡는다(접수대장 '강대OnTact 기숙' · 전형 'OnTact 전형')
-  if(/윈터/.test(t) || !/시즌\s*(제로|zero)|season\s*zero|on\s*tact|온택트/i.test(t)) return null;
+  // 경영지원 내역 실제 이름은 '제로1월' 형태 — '시즌' 없이 '제로'만 와도 시즌제로로 본다
+  if(/윈터/.test(t) || !/제로|zero|on\s*tact|온택트/i.test(t)) return null;
   // 시즌제로·정규는 선금/잔금/완납 개념이 없다 — 납부는 전부 '등록'
   return { course:'', kind:'등록', raw:t };
 }
@@ -2502,7 +2507,11 @@ $R.getElementById('sbDailyBtn').onclick=async()=>{
     STATE.daily=await buildDailyFromSb(date);
     setLed('sb');
     note.innerHTML=`✅ ${date} 일일명단: 등록 ${STATE.daily.reg.length} · 환불 ${STATE.daily.ref.length} (신규 ${STATE.daily.reg.filter(r=>r.isNew).length}) 불러옴`
-      + (STATE.daily.staleCount ? ` <span style="color:var(--muted)">· 지난 기수 납부 ${STATE.daily.staleCount}건 제외</span>` : '');
+      + (STATE.daily.staleCount ? ` <span style="color:var(--muted)">· 지난 기수 납부 ${STATE.daily.staleCount}건 제외</span>` : '')
+      + (()=>{ const o=STATE.daily.otherTerms||{}; const k=Object.keys(o); if(!k.length) return '';
+          const lab=isZero()?'시즌제로':'윈터';
+          return `<br><span style="color:var(--muted)">· ${lab}로 안 잡힌 그날 내역 ${k.reduce((a,x)=>a+o[x],0)}건: `
+            + k.sort((a,b)=>o[b]-o[a]).slice(0,12).map(x=>`${x.replace(/[<>&]/g,'')} (${o[x]})`).join(' · ') + '</span>'; })();
     toast('✅ 경영지원 일일명단 불러오기 완료');
     checkReady();
   }catch(e){
