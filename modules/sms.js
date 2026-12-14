@@ -68,7 +68,7 @@ export async function mount(el, ctx) {
     const url = await getLink(ctx.db, "smsArchive").catch(() => "");
     if (!url) throw new Error("연간 발송 문자 시트 주소가 없습니다. 관리자가 '설정 › 연결 설정'에서 입력해야 합니다.");
     const idToken = await ctx.auth.currentUser.getIdToken();
-    const res = await fetch(url, { method: "POST", body: JSON.stringify({ idToken }) });
+    const res = await fetch(url, { method: "POST", body: JSON.stringify({ idToken, action: "smsArchive" }) });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "불러오지 못했습니다");
     cache = { rows: data.rows || [], tabs: data.tabs || [], at: new Date() };
