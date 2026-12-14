@@ -11,15 +11,30 @@ const APPS_SCRIPT_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]
 export const LINKS = [
   {
     key: "certRoster",
-    label: "증명서 명단 · 정규 마스터 Apps Script",
-    hint: "정규 마스터 시트 안의 Apps Script(cert_roster.gs)를 웹 앱으로 배포한 주소. 매년 새 마스터 사본에서 다시 배포한 뒤 여기 주소를 바꿉니다.",
+    label: "정규 마스터 · Apps Script (증명서 명단 · 반배정 정규시즌)",
+    hint: "너구리굴(QSA-master) 웹 앱 주소. 해가 바뀌면 주소는 그대로 두고 QSA-master 의 QSA_MASTER_ID 만 새 마스터로 바꿔 재배포합니다.",
     test: true,
+  },
+  {
+    key: "classMasterWinter",
+    label: "윈터 마스터 · Apps Script (반배정 윈터스쿨)",
+    hint: "윈터 마스터 시트에 같은 Apps Script(cert_roster.gs)를 붙여 배포한 주소입니다.",
+    test: true,
+    action: "classCounts",
+  },
+  {
+    key: "classMasterZero",
+    label: "시즌제로 마스터 · Apps Script (반배정 시즌제로)",
+    hint: "시즌제로 마스터 시트에 같은 Apps Script(cert_roster.gs)를 붙여 배포한 주소입니다.",
+    test: true,
+    action: "classCounts",
   },
   {
     key: "smsArchive",
     label: "연간 발송 문자 · 시트 Apps Script",
-    hint: "연간 발송 문자 구글시트 안의 Apps Script(sms_archive.gs)를 웹 앱으로 배포한 주소입니다.",
+    hint: "너구리굴(QSA-master) 웹 앱 주소 — 정규 마스터 칸과 같은 주소를 넣으면 됩니다.",
     test: true,
+    action: "smsArchive",
   },
 ];
 
@@ -104,10 +119,12 @@ export async function mount(el, ctx) {
       say("연결 확인 중…");
       try {
         const idToken = await auth.currentUser.getIdToken();
-        const res = await fetch(url, { method: "POST", body: JSON.stringify({ idToken }) });
+        const res = await fetch(url, { method: "POST", body: JSON.stringify({ idToken, action: item.action || undefined }) });
         const d = await res.json();
         if (!d.ok) throw new Error(d.error || "응답 오류");
-        if (Array.isArray(d.students)) {
+        if (Array.isArray(d.classes)) {
+          say(`연결 성공 · 탭 '${d.tab}' · 반 ${d.classes.length}개 · 재원 ${d.classes.reduce((a, c) => a + (c.total || 0), 0)}명. 저장은 따로 눌러야 합니다.`);
+        } else if (Array.isArray(d.students)) {
           const active = d.students.filter((x) => x.status === "재원").length;
           say(`연결 성공 · 탭 '${d.tab}' · 학생 ${d.students.length}명 (재원 ${active}명). 저장은 따로 눌러야 합니다.`);
         } else {
