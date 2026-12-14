@@ -2964,7 +2964,7 @@ async function zeroWrite(out, btn){
     const by=c=>WINR.rows.find(b=>b.course===c)||{};
     const raw=[];
     WINR.rows.forEach(b=>raw.push([WINR.date,'개강전',b.course,'공통','','', b.jubsu||'', b.접수계||'', (b.regM+b.regF)||'', (b.refM+b.refF)?-(b.refM+b.refF):'', b.hab||'', b.regM||'', b.refM?-b.refM:'', b.regF||'', b.refF?-b.refF:'', writer,'','','']));
-    WINR.jang.forEach(j=>raw.push([WINR.date,'장학',j.label,'','','','','','','','','','','','',writer, j.jubsu||'', j.reg||'', j.ref?-j.ref:'']));
+    // 장학은 아직 확정 전이라 raw 에 넣지 않는다 — 개강전 5줄(2027Zero 주황 박스)만
     const j=await gsWrite({ action:'zeroEnroll', date:WINR.date, tab:ZERO_TABS.reportTab, rawTab:ZERO_TABS.rawTab, writer,
       receipt:ZERO_RECEIPT.map(c=>({ jh:c, jubsu:by(c).jubsu||0, hab:c==='유시험 전형'?(by(c).hab||0):undefined })),
       pre:WINR.rows.map(b=>({ jh:b.course, regM:b.regM, refM:b.refM, regF:b.regF, refF:b.refF })),
