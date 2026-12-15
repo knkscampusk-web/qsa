@@ -21,7 +21,9 @@ const META = ["qsa_meta", "seat_import"];
 
 // 배치 한도: 문서 400개 또는 약 8MB 단위로 나눠 씁니다.
 const BATCH_DOCS = 400;
-const BATCH_BYTES = 8 * 1024 * 1024;
+// 한 번에 보내는 양은 Firestore 한도(10MB)보다 넉넉히 작게. 한글은 글자당 3바이트라 바이트로 잽니다.
+const BATCH_BYTES = 4 * 1024 * 1024;
+const utf8Bytes = (o) => new TextEncoder().encode(JSON.stringify(o)).length;
 
 export async function mount(el, ctx) {
   const { db, user } = ctx;
@@ -290,17 +292,27 @@ export async function mount(el, ctx) {
     btn("copy").disabled = true;
     btn("load").disabled = true;
     try {
-      let batch = writeBatch(db), ops = 0, bytes = 0, done = 0;
+      let batch = writeBatch(db), ops = 0, bytes = 0, done = 0, pending = [];
       const flush = async () => {
         if (!ops) return;
-        await batch.commit();
-        batch = writeBatch(db); ops = 0; bytes = 0;
+        try {
+          await batch.commit();
+        } catch (e) {
+          // 묶음이 실패하면 한 건씩 다시 써서 어느 문서가 문제인지 찾음
+          for (const [ref, data, label] of pending) {
+            try { await setDoc(ref, data); }
+            catch (e2) { throw new Error(`${label} — ${e2.code || e2.message}`); }
+          }
+        }
+        batch = writeBatch(db); ops = 0; bytes = 0; pending = [];
       };
       for (const name of COLLECTIONS) {
         for (const { id, data } of source[name]) {
-          const size = JSON.stringify(data).length;
+          const size = utf8Bytes(data);
           if (ops >= BATCH_DOCS || bytes + size > BATCH_BYTES) await flush();
-          batch.set(doc(db, RENAME[name] || name, DOC_RENAME[name]?.[id] || id), data);
+          const ref = doc(db, RENAME[name] || name, DOC_RENAME[name]?.[id] || id);
+          batch.set(ref, data);
+          pending.push([ref, data, `${name}/${id} (${Math.round(size / 1024)}KB)`]);
           ops++; bytes += size; done++;
           if (done % 50 === 0) log(`복사 중… ${done} / ${total}`);
         }
