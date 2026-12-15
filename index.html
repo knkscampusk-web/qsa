@@ -8,33 +8,33 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230D3E43'/><text x='16' y='22' font-size='15' font-weight='800' text-anchor='middle' fill='%2300B2BE' font-family='sans-serif'>Q</text></svg>">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="core/ui.css?v=20261214164428">
+  <link rel="stylesheet" href="core/ui.css?v=20261215125219">
   <!-- 배포 버전: 파일을 바꿀 때마다 v 값을 올려서 브라우저·GitHub 캐시가 예전 파일을 쓰지 않게 함 -->
   <script type="importmap" id="qsa-version">
 {
   "imports": {
-    "./core/auth.js": "./core/auth.js?v=20261214164428",
-    "./core/config.js": "./core/config.js?v=20261214164428",
-    "./core/firebase.js": "./core/firebase.js?v=20261214164428",
-    "./core/router.js": "./core/router.js?v=20261214164428",
-    "./modules/accounts.js": "./modules/accounts.js?v=20261214164428",
-    "./modules/cert-import.js": "./modules/cert-import.js?v=20261214164428",
-    "./modules/cert.js": "./modules/cert.js?v=20261214164428",
-    "./modules/cert/legacy.js": "./modules/cert/legacy.js?v=20261214164428",
-    "./modules/class-assign.js": "./modules/class-assign.js?v=20261214164428",
-    "./modules/class-assign/engine.js": "./modules/class-assign/engine.js?v=20261214164428",
-    "./modules/class-assign/tables.js": "./modules/class-assign/tables.js?v=20261214164428",
-    "./modules/enroll-import.js": "./modules/enroll-import.js?v=20261214164428",
-    "./modules/enroll.js": "./modules/enroll.js?v=20261214164428",
-    "./modules/enroll/legacy.js": "./modules/enroll/legacy.js?v=20261214164428",
-    "./modules/forest-week.js": "./modules/forest-week.js?v=20261214164428",
-    "./modules/home.js": "./modules/home.js?v=20261214164428",
-    "./modules/schol-import.js": "./modules/schol-import.js?v=20261214164428",
-    "./modules/scholarship.js": "./modules/scholarship.js?v=20261214164428",
-    "./modules/seat-import.js": "./modules/seat-import.js?v=20261214164428",
-    "./modules/seat.js": "./modules/seat.js?v=20261214164428",
-    "./modules/settings.js": "./modules/settings.js?v=20261214164428",
-    "./modules/sms.js": "./modules/sms.js?v=20261214164428"
+    "./core/auth.js": "./core/auth.js?v=20261215125219",
+    "./core/config.js": "./core/config.js?v=20261215125219",
+    "./core/firebase.js": "./core/firebase.js?v=20261215125219",
+    "./core/router.js": "./core/router.js?v=20261215125219",
+    "./modules/accounts.js": "./modules/accounts.js?v=20261215125219",
+    "./modules/cert-import.js": "./modules/cert-import.js?v=20261215125219",
+    "./modules/cert.js": "./modules/cert.js?v=20261215125219",
+    "./modules/cert/legacy.js": "./modules/cert/legacy.js?v=20261215125219",
+    "./modules/class-assign.js": "./modules/class-assign.js?v=20261215125219",
+    "./modules/class-assign/engine.js": "./modules/class-assign/engine.js?v=20261215125219",
+    "./modules/class-assign/tables.js": "./modules/class-assign/tables.js?v=20261215125219",
+    "./modules/enroll-import.js": "./modules/enroll-import.js?v=20261215125219",
+    "./modules/enroll.js": "./modules/enroll.js?v=20261215125219",
+    "./modules/enroll/legacy.js": "./modules/enroll/legacy.js?v=20261215125219",
+    "./modules/forest-week.js": "./modules/forest-week.js?v=20261215125219",
+    "./modules/home.js": "./modules/home.js?v=20261215125219",
+    "./modules/schol-import.js": "./modules/schol-import.js?v=20261215125219",
+    "./modules/scholarship.js": "./modules/scholarship.js?v=20261215125219",
+    "./modules/seat-import.js": "./modules/seat-import.js?v=20261215125219",
+    "./modules/seat.js": "./modules/seat.js?v=20261215125219",
+    "./modules/settings.js": "./modules/settings.js?v=20261215125219",
+    "./modules/sms.js": "./modules/sms.js?v=20261215125219"
   }
 }
 </script>
@@ -82,6 +82,16 @@
       <p class="login-sub">QUETTA 교무 시스템입니다.<br>등록된 Google 계정으로 로그인하세요.</p>
       <button class="btn btn-lg btn-brand" id="btnLogin" type="button"><i data-lucide="log-in"></i>Google 계정으로 로그인</button>
       <div class="notice" id="loginMsg" role="alert" hidden></div>
+      <form class="req-form" id="reqForm" hidden>
+        <p class="req-title">권한 요청</p>
+        <p class="req-desc">교무 담당자에게 잔디로 알림이 갑니다. 등록되면 다시 로그인하세요.</p>
+        <input class="input" id="reqName" maxlength="30" placeholder="이름 (실명)" required>
+        <input class="input" id="reqDept" maxlength="30" placeholder="소속 (예: 3학년 담임, 시감)" required>
+        <div class="req-menus" id="reqMenus"></div>
+        <input class="input" id="reqReason" maxlength="200" placeholder="사유 (선택)">
+        <button class="btn btn-brand" id="reqSend" type="submit"><i data-lucide="send"></i>권한 요청 보내기</button>
+        <div class="notice" id="reqMsg" role="status" hidden></div>
+      </form>
       <p class="login-foot">허용목록에 등록된 계정만 사용할 수 있습니다.</p>
     </div>
   </main>
@@ -129,7 +139,7 @@
   </div>
 
   <script type="module">
-    import { firebaseConfig, menu, flatMenu, canSee } from "./core/config.js";
+    import { firebaseConfig, menu, flatMenu, canSee, grantableMenus, ACCESS_REQUEST_URL } from "./core/config.js";
 
     // 설정값이 비어 있으면 Firebase 를 건드리기 전에 안내하고 멈춤
     const unset = Object.values(firebaseConfig).some((v) => String(v).startsWith("PASTE_"));
@@ -275,6 +285,48 @@
     }
 
     // ── 화면 전환 ──
+    // 허용목록에 없는 계정 → 권한 요청 폼 (토큰은 메모리에만, 요청 한 번에 쓰고 버림)
+    let reqToken = "";
+    function showRequest(name, idToken) {
+      reqToken = idToken || "";
+      const f = $("reqForm");
+      f.hidden = !reqToken;
+      if (!reqToken) return;
+      $("reqName").value = name || "";
+      $("reqMsg").hidden = true;
+      $("reqSend").disabled = false;
+      const box = $("reqMenus");
+      box.replaceChildren();
+      for (const m of grantableMenus) {
+        const l = document.createElement("label");
+        const c = document.createElement("input");
+        c.type = "checkbox"; c.value = m.label;
+        if (m.id === "seating") c.checked = true;
+        l.append(c, document.createTextNode(" " + m.label));
+        box.append(l);
+      }
+    }
+    $("reqForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const msg = (t, err) => { const b = $("reqMsg"); b.hidden = false; b.textContent = t; b.classList.toggle("notice-error", !!err); };
+      const menus = [...$("reqMenus").querySelectorAll("input:checked")].map((c) => c.value).join(", ");
+      if (!menus) return msg("필요한 메뉴를 하나 이상 골라주세요.", true);
+      $("reqSend").disabled = true;
+      try {
+        const res = await fetch(ACCESS_REQUEST_URL, { method: "POST", body: JSON.stringify({
+          idToken: reqToken, action: "accessRequest",
+          name: $("reqName").value.trim(), dept: $("reqDept").value.trim(), menus, reason: $("reqReason").value.trim(),
+        }) });
+        const d = await res.json();
+        if (!d.ok) throw new Error(d.error || "보내지 못했습니다");
+        reqToken = "";
+        msg("요청을 보냈습니다. 등록되면 다시 로그인하세요.");
+      } catch (err) {
+        msg(err.message || String(err), true);
+        $("reqSend").disabled = false;
+      }
+    });
+
     function showLogin(message, isError = false) {
       stopRouter();
       clearInterval(clockTimer);
@@ -287,6 +339,7 @@
       box.textContent = message || "";
       box.classList.toggle("notice-error", isError);
       $("btnLogin").disabled = false;
+      if (!isError) $("reqForm").hidden = true;
       icons();
     }
 
@@ -349,10 +402,10 @@
       }
     });
 
-    watchAuth(({ state, user, profile, email, error }) => {
+    watchAuth(({ state, user, profile, email, error, name, idToken }) => {
       if (state === "allowed") return showShell(user, profile);
       if (onHash) { window.removeEventListener("hashchange", onHash); onHash = null; }
-      if (state === "denied") return showLogin(`${email} 계정은 QSA 허용목록에 없습니다. 교무 담당자에게 등록을 요청하세요.`, true);
+      if (state === "denied") { showLogin(`${email} 계정은 QSA 허용목록에 없습니다. 아래에서 권한을 요청할 수 있어요.`, true); return showRequest(name, idToken); }
       if (state === "error") return showLogin(`권한을 확인하지 못했습니다. 보안 규칙 배포 여부를 확인하세요. (${error.code || error.message})`, true);
       showLogin();
     });
