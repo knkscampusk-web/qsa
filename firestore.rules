@@ -81,7 +81,8 @@ service cloud.firestore {
         || (docId == 'enroll_import' && canUse('enroll'))
         || (docId == 'cert_import' && canUse('cert'))
         || (docId == 'seat_import' && canUse('seating'))
-        || (docId == 'schol_import' && canUse('scholarship'));
+        || (docId == 'schol_import' && canUse('scholarship'))
+        || (docId == 'textbook_import' && canUse('textbook'));
     }
 
     // ── 등록현황 (메뉴 ID: enroll) ──
@@ -98,10 +99,12 @@ service cloud.firestore {
     // ── 연결 설정 (매년 바뀌는 Apps Script 주소 등) ──
     // 쓰기는 관리자만, 읽기는 관리자 또는 그 주소를 쓰는 메뉴 권한
     match /qsa_settings/links {
-      allow read: if isAdmin() || canUse('cert') || canUse('sms');
+      allow read: if isAdmin() || canUse('cert') || canUse('sms') || canUse('class-assign');
       allow write: if isAdmin()
-        && request.resource.data.keys().hasOnly(['certRoster', 'smsArchive'])
+        && request.resource.data.keys().hasOnly(['certRoster', 'classMasterWinter', 'classMasterZero', 'smsArchive'])
         && (!('certRoster' in request.resource.data) || validLink(request.resource.data.certRoster))
+        && (!('classMasterWinter' in request.resource.data) || validLink(request.resource.data.classMasterWinter))
+        && (!('classMasterZero' in request.resource.data) || validLink(request.resource.data.classMasterZero))
         && (!('smsArchive' in request.resource.data) || validLink(request.resource.data.smsArchive));
     }
     // 증명서 직인: 공개 주소에 두지 않고 여기에 보관. 관리자만 올리기, 증명서 권한만 읽기
@@ -139,9 +142,39 @@ service cloud.firestore {
     match /seat_snapshots/{docId} {
       allow read, write: if canUse('seating');
     }
+    // 모의고사 좌석 v2 (원본 v2 구조). 역할(관리자/담임)은 seat_users/{이메일}
+    function seatAdmin() {
+      return canUse('seating')
+        && exists(/databases/$(database)/documents/seat_users/$(myEmail()))
+        && get(/databases/$(database)/documents/seat_users/$(myEmail())).data.get('role', 'teacher') == 'admin';
+    }
+    match /seat_v2/{docId} {
+      allow read, write: if canUse('seating');
+    }
+    match /seat_v2_snapshots/{docId} {
+      allow read, write: if canUse('seating');
+    }
+    match /seat_users/{email} {
+      allow read: if canUse('seating');
+      // 처음 들어온 사람은 본인 문서를 '담임'으로만 만들 수 있음. 관리자 지정·수정·삭제는 QSA 관리자 또는 좌석 관리자만
+      allow create: if (canUse('seating') && email == myEmail() && request.resource.data.get('role', '') == 'teacher')
+                    || isAdmin() || seatAdmin();
+      allow update, delete: if isAdmin() || seatAdmin();
+    }
     match /seat_logs/{docId} {
       allow read, create: if canUse('seating');
       allow update, delete: if isAdmin();
+    }
+
+    // ── 교재 입고 (메뉴 ID: textbook) — 교재 목록은 파피 동기화(서비스 계정)가 씀 ──
+    match /textbook_items/{docId} {
+      allow read, write: if canUse('textbook');
+    }
+    match /textbook_manual/{docId} {
+      allow read, write: if canUse('textbook');
+    }
+    match /textbook_meta/{docId} {
+      allow read, write: if canUse('textbook');
     }
 
     // ── 장학 관리 (메뉴 ID: scholarship) — 학생 성적 포함 ──
