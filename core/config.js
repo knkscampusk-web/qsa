@@ -17,12 +17,12 @@ export const firebaseConfig = {
 };
 
 // 연결하는 기존 프로젝트들 (웹 설정값만. 비밀 키는 넣지 않음)
-//  · enroll: 등록현황 원본(quetta-2ea94). 지금은 "데이터 가져오기"에서 읽기 전용으로만 사용
 // 너구리굴(QSA-master) 웹앱 주소 — 로그인 전 '권한 요청'에서만 씀. 주소 자체는 비밀이 아니고,
 // 잔디 웹훅 주소는 Apps Script 의 스크립트 속성(JANDI_WEBHOOK)에만 있습니다.
 export const ACCESS_REQUEST_URL = "https://script.google.com/macros/s/AKfycbyjRyYc9_f3eOh2iq73WZZTXEyeKjpFN0MEGE62ISABLzOQa4hDQk9Lw1pQM_u0AIZnmg/exec";
 
 export const linkedProjects = {
+  //  · enroll: 등록현황 원본(quetta-2ea94). 지금은 "데이터 가져오기"에서 읽기 전용으로만 사용
   //  · scholarship: 장학 관리 원본(grades-of-test). "장학 관리 데이터 가져오기"에서 읽기 전용으로만 사용
   scholarship: {
     apiKey: "AIzaSyBQ3V-4EYiIKShPmfuNwhPMz-WiiTzi6CM",
@@ -40,6 +40,14 @@ export const linkedProjects = {
     storageBucket: "quetta-seating.firebasestorage.app",
     messagingSenderId: "804478055238",
     appId: "1:804478055238:web:1513972a9df85405f7ab47",
+  },
+  //  · textbook: 교재 입고 원본(quetta-textbook, 실시간 DB). "교재 입고 원본 데이터 가져오기"에서 읽기 전용으로만 사용
+  textbook: {
+    apiKey: "AIzaSyCcs2qaSzYUArauolD1GDCQLSZVdkqCzkY",
+    authDomain: "quetta-textbook.firebaseapp.com",
+    projectId: "quetta-textbook",
+    databaseURL: "https://quetta-textbook-default-rtdb.asia-southeast1.firebasedatabase.app",
+    appId: "1:897430870172:web:3f9f4196dd6036a6ce7559",
   },
   //  · forest: 노동숲(workers-forest). 홈의 "이번 주 교무 일정"에서 읽기 전용으로만 사용
   forest: {
@@ -80,7 +88,8 @@ export const menu = [
   { id: "seat-import", label: "모의고사 좌석 원본 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/seat-import.js") },
   { id: "scholarship", label: "장학 관리", icon: "award",              ready: true, loader: () => import("../modules/scholarship.js") },
   { id: "schol-import", label: "장학 관리 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/schol-import.js") },
-  { id: "textbook",    label: "교재 입고", icon: "package-check",      ready: false },
+  { id: "textbook",    label: "교재 입고", icon: "package-check",      ready: true, loader: () => import("../modules/textbook.js") },
+  { id: "textbook-import", label: "교재 입고 원본 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/textbook-import.js") },
   { id: "lecture",     label: "특강 관리", icon: "presentation",       ready: false },
   { group: "유틸리티" },
   { id: "cert",        label: "증명서 발급", icon: "file-badge",       ready: true, loader: () => import("../modules/cert.js") },
