@@ -10,7 +10,7 @@ import { mountForestWeek } from "./forest-week.js";
 const STEPS = [
   { step: "기반",     what: "로그인, 계정·권한, 보안 규칙, 화면 틀, 연결 설정", state: "완료" },
   { step: "인원관리", what: "등록현황(병행 검증 중), 반배정, 전입신고", state: "다음" },
-  { step: "수업운영", what: "좌석 배정, 장학 관리, 교재 입고, 특강 관리", state: "예정" },
+  { step: "수업운영", what: "모의고사 좌석, 장학 관리, 교재 입고, 특강 관리", state: "예정" },
   { step: "유틸리티", what: "증명서 발급 (정규 마스터 명단, 직인, 기존 이력 가져오기)", state: "완료" },
 ];
 
