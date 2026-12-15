@@ -4,12 +4,13 @@
 //  · 교재 목록은 파피 동기화(GitHub Actions)가 textbook_items 에 넣고, 여기서는 입고 확인·비고·인수증·DSA 내보내기를 함
 //  · 권한: 관리자 또는 'textbook'
 import {
-  collection, doc, onSnapshot, getDocs, setDoc, writeBatch, serverTimestamp,
+  collection, doc, onSnapshot, getDoc, getDocs, setDoc, writeBatch, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const ITEMS = "textbook_items";
 const MANUAL = "textbook_manual";
 const META = ["textbook_meta", "dsaConfig"];
+const REMOVED = ["textbook_meta", "removed"];   // 목록 리뉴로 지운 교재 키 (동기화가 다시 넣지 않게)
 const XLSX_URL = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
 const PAPA_URL = "https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js";
 const DSA_COLS = ["기수", "년도", "계열", "반코드", "반이름", "학과", "강사", "과목코드", "과목명", "원고ID", "신청IDX", "신청제목", "수량", "타입", "입고일", "입고확인일", "강의예정일", "교재사용기한"];
@@ -161,6 +162,23 @@ export async function mount(el, ctx) {
     </section>
 
     <section class="card" data-panel="upload" hidden>
+      <div class="card-head"><h2>목록 리뉴 (더 쓰지 않는 교재 지우기)</h2><span class="muted" data-renew-count></span></div>
+      <div class="card-body">
+        <p class="muted" style="line-height:1.7">고른 날짜보다 <b>강의예정일이 앞선 교재</b>를 QSA 목록에서 완전히 지웁니다. 강의예정일이 비어 있는 교재는 지우지 않습니다.<br>
+          지운 교재는 파피 동기화가 다시 넣지 않도록 '지운 교재' 목록에 남겨 둡니다. 지우기 직전에 지울 교재 목록이 엑셀(CSV)로 자동 저장됩니다.</p>
+        <div class="filters" style="margin-top:var(--s3)">
+          <label class="muted" style="font-size:13px">강의예정일이</label>
+          <input type="date" class="input" data-renew-date style="width:170px">
+          <label class="muted" style="font-size:13px">보다 앞선 교재</label>
+          <button class="btn btn-line" type="button" data-renew-preview><i data-lucide="list-filter"></i>대상 보기</button>
+          <span style="flex:1"></span>
+          <button class="btn btn-danger" type="button" data-renew-run disabled><i data-lucide="trash-2"></i>목록 리뉴</button>
+        </div>
+        <p class="muted" data-renew-msg style="margin-top:var(--s2);font-size:13px"></p>
+        <div class="table-wrap" data-renew-wrap hidden style="margin-top:var(--s3);max-height:46vh;overflow:auto">
+          <table class="table"><thead><tr><th>신청ID</th><th class="left">교재명</th><th>강사</th><th>반 이름</th><th>강의예정일</th><th>교재사용기한</th><th>상태</th></tr></thead><tbody data-renew-rows></tbody></table>
+        </div>
+      </div>
       <div class="card-head"><h2>교재 목록 갱신 (파일)</h2></div>
       <div class="card-body">
         <p class="muted" style="line-height:1.7">평소에는 파피 동기화가 자동으로 넣습니다. 동기화가 멈췄을 때만 교재 사이트에서 받은 <b>Excel(.xlsx)</b> 또는 <b>CSV</b>를 올리세요.<br>
@@ -212,8 +230,7 @@ export async function mount(el, ctx) {
       .tb-man-table input, .tb-rcpt-note { width: 100%; border: 0; background: transparent; font: inherit; font-size: 13px; padding: 4px; outline: none; border-bottom: 1px solid var(--line); }
       .tb-man-table input[type=number] { text-align: right; }
       .tb-del { border: 0; background: none; color: var(--ink-3); cursor: pointer; font-size: 16px; }
-      tr.is-done td { background: rgba(236,250,251,.6); }
-    </style>`;
+      tr.is-done td { background: rgba(236,250,251,.6); }    </style>`;
   window.lucide?.createIcons();
 
   const $ = (s) => el.querySelector(s);
@@ -511,6 +528,74 @@ export async function mount(el, ctx) {
       + (list.length > 1500 ? `<tr><td colspan="${RAW_COLS.length + 1}" class="muted">앞의 1500건만 표시합니다. 검색으로 좁혀 주세요.</td></tr>` : "");
   }
 
+  // ── 목록 리뉴: 강의예정일이 고른 날짜보다 앞선 교재를 지움 ──
+  //   지운 키는 textbook_meta/removed {keys:{키: 지운날}} 에 남겨 파피 동기화·파일 갱신이 다시 넣지 않게 함
+  let renewList = [];
+  function renewTargets() {
+    const v = $("[data-renew-date]").value; if (!v) return null;
+    const cut = new Date(v + "T00:00:00");
+    let noDate = 0;
+    const list = all.filter((b) => {
+      const d = parseDateStr(b.강의예정일 || "");
+      if (!d) { noDate++; return false; }
+      return d < cut;
+    }).sort((a, b) => (parseDateStr(a.강의예정일) - parseDateStr(b.강의예정일)) || String(a.신청ID).localeCompare(String(b.신청ID)));
+    return { list, noDate, cut: v };
+  }
+  function renderRenew() {
+    const t = renewTargets();
+    renewList = t ? t.list : [];
+    $("[data-renew-run]").disabled = !renewList.length;
+    $("[data-renew-run]").innerHTML = `<i data-lucide="trash-2"></i>목록 리뉴${renewList.length ? ` (${renewList.length}건 지우기)` : ""}`;
+    window.lucide?.createIcons();
+    if (!t) { $("[data-renew-msg]").textContent = "날짜를 고르고 '대상 보기'를 누르세요."; $("[data-renew-wrap]").hidden = true; return; }
+    const pend = renewList.filter((b) => !b.입고확인).length;
+    $("[data-renew-msg]").textContent = `지울 교재 ${renewList.length}건 (그중 미입고 ${pend}건) · 남는 교재 ${all.length - renewList.length}건`
+      + (t.noDate ? ` · 강의예정일 없는 ${t.noDate}건은 그대로 둠` : "");
+    $("[data-renew-count]").textContent = `${renewList.length}건`;
+    $("[data-renew-wrap]").hidden = !renewList.length;
+    $("[data-renew-rows]").innerHTML = renewList.slice(0, 500).map((b) => `<tr class="${b.입고확인 ? "is-done" : ""}">
+      <td>${esc(b.신청ID)}</td><td class="left">${esc(b.신청제목)}</td><td>${esc(b.강사)}</td><td>${esc(b.반이름)}</td>
+      <td>${esc(fmtDate(b.강의예정일))}</td><td>${esc(fmtDate(b.교재사용기한))}</td>
+      <td><span class="badge ${b.입고확인 ? "done" : ""}">${b.입고확인 ? "입고 완료" : "미입고"}</span></td></tr>`).join("")
+      + (renewList.length > 500 ? `<tr><td colspan="7" class="muted">앞의 500건만 표시합니다. 지울 때는 ${renewList.length}건 모두 지웁니다.</td></tr>` : "");
+  }
+  $("[data-renew-preview]").addEventListener("click", renderRenew);
+  $("[data-renew-date]").addEventListener("change", renderRenew);
+  function backupCsv(list, cut) {
+    const cols = ["id", ...RAW_COLS.map(([, f]) => f), "입고확인", "비고", "실입고수량"];
+    const cell = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const csv = "﻿" + [cols.join(","), ...list.map((b) => cols.map((c) => cell(c === "id" ? b.id : b[c])).join(","))].join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `교재목록리뉴_백업_${cut}전_${todayYMD}.csv`;
+    document.body.append(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  $("[data-renew-run]").addEventListener("click", async () => {
+    const t = renewTargets(); if (!t || !t.list.length) return;
+    const list = t.list;
+    if (!confirm(`강의예정일이 ${t.cut} 보다 앞선 교재 ${list.length}건을 QSA 목록에서 완전히 지웁니다.\n입고 확인·비고 기록도 함께 지워지며 되돌릴 수 없습니다 (지울 목록은 CSV로 먼저 저장됩니다).\n파피 동기화는 이 교재들을 다시 넣지 않습니다. 진행할까요?`)) return;
+    $("[data-renew-run]").disabled = true;
+    backupCsv(list, t.cut);
+    const stamp = todayYMD;
+    try {
+      for (let i = 0; i < list.length; i += 400) {
+        const part = list.slice(i, i + 400);
+        const b = writeBatch(db);
+        b.set(doc(db, ...REMOVED), { keys: Object.fromEntries(part.map((x) => [x.id, stamp])), 수정: serverTimestamp() }, { merge: true });
+        part.forEach((x) => b.delete(doc(db, ITEMS, x.id)));
+        await b.commit();
+        $("[data-renew-msg]").textContent = `지우는 중… ${Math.min(i + 400, list.length)} / ${list.length}`;
+      }
+      $("[data-renew-msg]").textContent = `완료: ${list.length}건을 지웠습니다. 백업 CSV가 다운로드 폴더에 저장됐습니다.`;
+      $("[data-renew-wrap]").hidden = true; $("[data-renew-count]").textContent = "";
+    } catch (e) {
+      $("[data-renew-msg]").textContent = `지우는 중 오류 (${e.code || e.message}). 다시 누르면 남은 것만 이어서 지웁니다.`;
+      $("[data-renew-run]").disabled = false;
+    }
+  });
+
   // ── 목록 갱신 (파일) ──
   let upRows = null;
   $("[data-up-file]").addEventListener("change", async (e) => {
@@ -535,6 +620,9 @@ export async function mount(el, ctx) {
     if (!confirm(`${upRows.length}행으로 교재 목록을 갱신합니다. 입고 확인·비고·권당페이지수는 그대로 지켜집니다. 진행할까요?`)) return;
     $("[data-up-run]").disabled = true;
     const byId = new Map(all.map((b) => [b.id, b]));
+    let removed = {};
+    try { const r = await getDoc(doc(db, ...REMOVED)); removed = (r.exists() && r.data().keys) || {}; } catch (e) { /* 무시 */ }
+    let skipped = 0;
     let man = {};
     try { (await getDocs(collection(db, MANUAL))).forEach((d) => { const v = d.data(); if (v.신청ID) man[String(v.신청ID)] = v; }); } catch (e) { /* 무시 */ }
     const ops = [];
@@ -542,6 +630,7 @@ export async function mount(el, ctx) {
       const sid = String(row["신청ID"] || row["신청id"] || "").trim(); if (!sid) continue;
       const rc = row["반 코드"] || row["반코드"] || "";
       const id = keyOf(sid, rc);
+      if (removed[id]) { skipped++; continue; }   // 목록 리뉴로 지운 교재는 다시 넣지 않음
       const exact = byId.get(id), orphan = id !== sid ? byId.get(sid) : null;
       const keep = exact || (orphan && orphan.입고확인 ? orphan : null);
       const data = {
@@ -568,7 +657,7 @@ export async function mount(el, ctx) {
         await b.commit();
         $("[data-up-msg]").textContent = `갱신 중… ${Math.min(i + 400, ops.length)} / ${ops.length}`;
       }
-      $("[data-up-msg]").textContent = `완료: ${ops.filter((o) => o[0] === "set").length}건 갱신, 옛 키 ${ops.filter((o) => o[0] === "del").length}건 정리.`;
+      $("[data-up-msg]").textContent = `완료: ${ops.filter((o) => o[0] === "set").length}건 갱신, 옛 키 ${ops.filter((o) => o[0] === "del").length}건 정리${skipped ? `, 목록 리뉴로 지운 교재 ${skipped}건 건너뜀` : ""}.`;
     } catch (e) { $("[data-up-msg]").textContent = `갱신 중 오류 (${e.code || e.message}). 다시 실행하면 이어서 덮어씁니다.`; }
     $("[data-up-run]").disabled = false;
   });
