@@ -1,7 +1,8 @@
-// 좌석 배정 › 데이터 가져오기
-// 원본(quetta-seating)의 좌석 데이터를 "읽기만" 해서
-//   ① JSON 백업 파일로 내려받고  ② QSA Firestore 로 복사합니다.
-// 원본에는 어떤 쓰기·삭제도 하지 않습니다 (이 파일에 원본 쓰기 코드가 없음).
+// 모의고사 좌석 › 원본 데이터 가져오기
+// 원본(quetta-seating) v2 의 좌석 데이터와 승인 사용자 목록을 "읽기만" 해서
+//   ① JSON 백업 → ② QSA 로 복사 (quetta_v2 → seat_v2, quetta_v2_snapshots → seat_v2_snapshots, quetta_logs → seat_logs)
+//   ③ 사용자 QSA 계정 등록 · 원본 역할(관리자/담임)을 seat_users 에 저장
+// 원본에는 어떤 쓰기·삭제도 하지 않습니다.
 import { getAuth, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { linkSignIn } from "../core/auth.js";
 import {
@@ -12,9 +13,9 @@ import { getLinkedApp } from "../core/firebase.js";
 
 // 옮길 컬렉션. 팀 비밀번호 해시(config/gate)는 QSA 에서 쓰지 않으므로 복사하지 않습니다.
 // 원본 → QSA 이름 (원본 'quetta/state' 문서는 QSA 'seat_state/current' 로)
-const COLLECTIONS = ["quetta", "quetta_snapshots", "quetta_logs"];
-const RENAME = { quetta: "seat_state", quetta_snapshots: "seat_snapshots", quetta_logs: "seat_logs" };
-const DOC_RENAME = { quetta: { state: "current" } };
+const COLLECTIONS = ["quetta_v2", "quetta_v2_snapshots", "quetta_logs"];
+const RENAME = { quetta_v2: "seat_v2", quetta_v2_snapshots: "seat_v2_snapshots", quetta_logs: "seat_logs" };
+const DOC_RENAME = {};   // quetta_v2/state → seat_v2/state (같은 문서 ID)
 const SKIP = {};
 const META = ["qsa_meta", "seat_import"];
 
@@ -30,9 +31,11 @@ export async function mount(el, ctx) {
 
   el.innerHTML = `
     <section class="card">
-      <div class="card-head dark"><h2>좌석 배정 데이터 가져오기</h2></div>
+      <div class="card-head dark"><h2>모의고사 좌석 원본 데이터 가져오기</h2></div>
       <div class="card-body">
-        <p class="muted" style="color:var(--ink-2);line-height:1.7">
+        <p class="muted" style="color:var(--ink-2);line-height:1.7">원본 좌석배치(v2)의 좌석·모의고사 명단·지난 배치·작업 기록을 QSA로 복사하고, 승인 사용자와 역할(관리자·담임)을 옮깁니다. 원본은 읽기만 합니다.<br>
+          순서: <b>① 원본 불러오기 → ② 백업 받기 → ③ QSA로 복사</b> → 아래에서 사용자 등록·역할 저장.</p>
+        <p hidden>
           기존 좌석배치 앱의 강의실·배치·지난 배치·작업 기록을 QSA로 <b>복사</b>합니다. 원본 앱에서 승인된 계정(QSA와 같은 Google 계정)으로 연결합니다. 원본은 읽기만 하며, 원본 데이터와 기존 앱은 그대로 남습니다.<br>
           순서: <b>① 원본 불러오기 → ② 백업 받기 → ③ QSA로 복사</b>. 백업을 받아야 복사 버튼이 열립니다.
         </p>
@@ -63,10 +66,11 @@ export async function mount(el, ctx) {
         <p class="muted" style="margin-bottom:var(--s3)"></p>
         <div class="toolbar" style="margin-bottom:var(--s3)">
           <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" data-all> 등록 가능한 사람 전체 선택</label>
-          <button class="btn" type="button" data-register>선택한 사람 등록 (좌석 배정 권한)</button>
+          <button class="btn" type="button" data-register>선택한 사람 등록 (모의고사 좌석 권한)</button>
+          <button class="btn btn-line" type="button" data-roles>원본 역할 저장 (관리자·담임, 전체)</button>
           <span class="muted" data-reg-msg style="font-size:13px"></span>
         </div>
-        <div class="table-wrap"><table class="table"><thead><tr><th style="width:44px">선택</th><th>소속</th><th>이름</th><th class="left">이메일</th><th>QSA 계정</th></tr></thead><tbody></tbody></table></div>
+        <div class="table-wrap"><table class="table"><thead><tr><th style="width:44px">선택</th><th>소속</th><th>이름</th><th class="left">이메일</th><th>원본 역할</th><th>QSA 계정</th></tr></thead><tbody></tbody></table></div>
       </div>
     </section>
 
@@ -113,7 +117,7 @@ export async function mount(el, ctx) {
       const email = u.email.toLowerCase();
       const st = statusOf(email);
       const tr = document.createElement("tr");
-      tr.innerHTML = "<td><input type='checkbox'></td><td></td><td></td><td class='left'></td><td><span class='badge'></span></td>";
+      tr.innerHTML = "<td><input type='checkbox'></td><td></td><td></td><td class='left'></td><td></td><td><span class='badge'></span></td>";
       const cb = tr.querySelector("input");
       cb.disabled = !st.can;
       cb.dataset.email = email;
@@ -123,6 +127,7 @@ export async function mount(el, ctx) {
       tr.children[1].textContent = u.affiliation || "-";
       tr.children[2].textContent = u.realname || u.name || "-";
       tr.children[3].textContent = email;
+      tr.children[4].textContent = u.role === "admin" ? "관리자" : "담임";
       const b = tr.querySelector(".badge");
       b.textContent = st.label;
       if (st.mode === "new") b.classList.add("next");
@@ -130,6 +135,31 @@ export async function mount(el, ctx) {
       tb.append(tr);
     }
   }
+
+  // ── 원본 역할(관리자/담임) → QSA seat_users/{이메일} ──
+  //  모의고사 좌석 화면은 이 역할로 관리자 메뉴·담임 마감 제한을 정합니다. 원본은 읽기만 합니다.
+  el.addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-roles]");
+    if (!b) return;
+    if (!approvedUsers.length) return regMsg("먼저 ① 원본 불러오기를 해주세요.", true);
+    const nAdmin = approvedUsers.filter((u) => u.role === "admin").length;
+    if (!confirm(`원본 승인 사용자 ${approvedUsers.length}명의 역할을 QSA에 저장합니다.\n· 관리자 ${nAdmin}명 · 담임 ${approvedUsers.length - nAdmin}명\n이미 저장된 사람은 원본 역할로 덮어씁니다. 진행할까요?`)) return;
+    b.disabled = true;
+    let ok = 0; const fail = [];
+    for (const u of approvedUsers) {
+      const email = u.email.toLowerCase();
+      try {
+        await setDoc(doc(db, "seat_users", email), {
+          email, name: u.name || "", realname: u.realname || "", affiliation: u.affiliation || "",
+          role: u.role === "admin" ? "admin" : "teacher", approved: true,
+          importedAt: serverTimestamp(), importedBy: ctx.profile.email,
+        });
+        ok++;
+      } catch (e) { fail.push(`${email}(${e.code || e.message})`); }
+    }
+    b.disabled = false;
+    regMsg(fail.length ? `역할 ${ok}명 저장, 실패 ${fail.length}명: ${fail.join(", ")}` : `역할 ${ok}명 저장했습니다.`, !!fail.length);
+  });
 
   el.addEventListener("change", (ev) => {
     if (!ev.target.matches("[data-all]")) return;
@@ -142,7 +172,7 @@ export async function mount(el, ctx) {
     if (!picked.length) return regMsg("등록할 사람을 체크해 주세요.", true);
     const nNew = picked.filter((c) => c.dataset.mode === "new").length;
     const nAdd = picked.length - nNew;
-    if (!confirm(`${picked.length}명을 처리합니다.\n· 새 계정(일반, 좌석 배정만): ${nNew}명\n· 기존 계정에 좌석 배정 권한 추가: ${nAdd}명\n진행할까요?`)) return;
+    if (!confirm(`${picked.length}명을 처리합니다.\n· 새 계정(일반, 모의고사 좌석만): ${nNew}명\n· 기존 계정에 모의고사 좌석 권한 추가: ${nAdd}명\n진행할까요?`)) return;
     const btn = ev.target.closest("[data-register]");
     btn.disabled = true;
     let ok = 0; const fail = [];
@@ -159,7 +189,7 @@ export async function mount(el, ctx) {
       } catch (e) { fail.push(`${email}(${e.code || e.message})`); }
     }
     btn.disabled = false;
-    regMsg(fail.length ? `${ok}명 완료, 실패 ${fail.length}명: ${fail.join(", ")}` : `${ok}명 처리했습니다. 새 계정은 좌석 배정만, 기존 계정은 원래 메뉴에 좌석 배정이 더해집니다.`, fail.length > 0);
+    regMsg(fail.length ? `${ok}명 완료, 실패 ${fail.length}명: ${fail.join(", ")}` : `${ok}명 처리했습니다. 새 계정은 모의고사 좌석만, 기존 계정은 원래 메뉴에 모의고사 좌석이 더해집니다.`, fail.length > 0);
     await renderUsers();
   });
 
@@ -228,7 +258,7 @@ export async function mount(el, ctx) {
       renderRows(await qsaCounts().catch(() => ({})));
       btn("backup").disabled = false;
       btn("copy").disabled = true;
-      log("원본을 불러왔습니다. 다음으로 백업을 받아주세요.");
+      log(`원본을 불러왔습니다 (승인 사용자 ${approvedUsers.length}명). 다음으로 백업을 받아주세요.`);
     } catch (e) {
       console.error(e);
       log(`원본을 불러오지 못했습니다 (${e.code || e.message}).`, true);
@@ -240,10 +270,10 @@ export async function mount(el, ctx) {
   // ② 백업 받기
   btn("backup").addEventListener("click", () => {
     const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-    const blob = new Blob([JSON.stringify({ project: "quetta-2ea94", exportedAt: new Date().toISOString(), source }, null, 1)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ project: "quetta-seating", exportedAt: new Date().toISOString(), source }, null, 1)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `좌석배정_원본백업_${stamp}.json`;
+    a.download = `모의고사좌석_원본v2백업_${stamp}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     backedUp = true;
