@@ -54,7 +54,10 @@ export function watchAuth(cb) {
     try {
       const profile = await loadProfile(user);
       if (profile) return cb({ state: "allowed", user, profile });
-      pendingReason = { state: "denied", email: user.email };
+      // 권한 요청(잔디 알림)에 쓸 로그인 토큰 — 메모리에만 두고 저장하지 않음(1시간 뒤 만료)
+      let idToken = "";
+      try { idToken = await user.getIdToken(); } catch (e) { /* 무시 */ }
+      pendingReason = { state: "denied", email: user.email, name: user.displayName || "", idToken };
     } catch (error) {
       pendingReason = { state: "error", error };
     }
