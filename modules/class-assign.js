@@ -9,8 +9,9 @@ import {
   doc, getDoc, setDoc, addDoc, collection, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import * as E from "./class-assign/engine.js";
+import { getLink } from "./settings.js";
 
-const SEASONS = [["zero", "시즌제로"], ["regular", "정규시즌"]];   // 시즌·연도마다 명단과 배정 기준을 따로 저장
+const SEASONS = [["winter", "윈터스쿨"], ["zero", "시즌제로"], ["regular", "정규시즌"]];   // 시즌·연도마다 명단과 배정 기준을 따로 저장
 const stateRef = (db, key) => doc(db, "classa_state", key);
 const XLSX_URL = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
 const COL_HINTS = {   // 원본과 같은 열 이름 단서
@@ -62,7 +63,11 @@ export async function mount(el, ctx) {
       <div class="card-head"><h2>개강 전 대량 배정</h2></div>
       <div class="card-body">
         <div class="ca-drops">
-          <div class="ca-drop" data-drop="base"><b>① 지난 결과 CSV</b><span>재원생 인원(수학반·생활반·탐구·영어)을 정원에 반영합니다. 여기에 끌어다 놓기</span><em data-base-info></em></div>
+          <div class="ca-drop" data-drop="base"><b>① 재원생 반별 인원</b>
+            <span>마스터의 반별 인원표(수학반·생활반·남여·담임·강의실·신규 학번)를 그대로 가져옵니다.</span>
+            <div><button class="btn btn-sm" type="button" data-act="master">마스터에서 불러오기</button></div>
+            <span class="ca-note">마스터 연결이 안 될 때만: 지난 결과 CSV를 여기에 끌어다 놓기</span>
+            <em data-base-info></em></div>
           <div class="ca-drop" data-drop="new"><b>② 신규생 엑셀</b><span>학생을 명단에 추가합니다. 여기에 끌어다 놓기</span><em data-new-info></em></div>
         </div>
         <div class="toolbar" style="margin:var(--s4) 0 0">
@@ -420,10 +425,52 @@ export async function mount(el, ctx) {
     });
   });
 
+  // ── 마스터에서 반별 인원 불러오기 (정규시즌: 정규 마스터 / 시즌제로: 시즌제로 마스터) ──
+  const SET_OF = { A: "A", X: "XI", I: "XI", O: "OM", M: "OM", K: "KN", N: "KN", D: "D", S: "S" };
+  async function loadFromMaster() {
+    const kind = $("[data-season-kind]").value;
+    const key = { winter: "classMasterWinter", zero: "classMasterZero", regular: "certRoster" }[kind];
+    const label = { winter: "윈터 마스터", zero: "시즌제로 마스터", regular: "정규 마스터" }[kind];
+    msg(`${label}에서 불러오는 중…`);
+    try {
+      const url = await getLink(db, key).catch(() => "");
+      if (!url) throw new Error(`${label} 주소가 없습니다. 관리자가 '설정 › 연결 설정'에서 입력해야 합니다.`);
+      const idToken = await ctx.auth.currentUser.getIdToken();
+      const d = await (await fetch(url, { method: "POST", body: JSON.stringify({ idToken, action: "classCounts" }) })).json();
+      if (!d.ok) throw new Error(d.error || "불러오지 못했습니다");
+      const known = d.classes.filter((c) => E.HOMEROOM_KS[c.cls]);
+      const unknown = d.classes.filter((c) => !E.HOMEROOM_KS[c.cls]).map((c) => c.cls);
+      const total = known.reduce((a, c) => a + (c.total ?? c.groups.reduce((x, g) => x + g.n, 0)), 0);
+      if (!confirm(`${label} '${d.tab}' 탭에서 재원생 ${total}명(${known.length}개 반)을 불러옵니다.${unknown.length ? `\n※ 알 수 없는 반은 건너뜀: ${unknown.join(", ")}` : ""}${d.startSid ? `\n신규 학번 차례: ${d.startSid}` : ""}\n반별 인원과 담임·강의실 이름을 마스터 값으로 바꿉니다. 진행할까요?`)) { msg(""); return; }
+      const homerooms = {}, groups = {}, gender = {};
+      const next = JSON.parse(JSON.stringify(cfg()));
+      for (const c of known) {
+        const h = c.cls;
+        homerooms[h] = c.total ?? c.groups.reduce((x, g) => x + g.n, 0);
+        const arr = Array(Math.max(E.GROUP_COUNT[h] || 0, ...c.groups.map((g) => g.g))).fill(0);
+        c.groups.forEach((g) => { arr[g.g - 1] = g.n; if (g.teacher) { (next.groupT[SET_OF[h]] ||= [])[g.g - 1] = g.teacher; } });
+        groups[h] = arr;
+        if (c.M != null || c.F != null) gender[h] = { M: c.M || 0, F: c.F || 0 };
+        if (c.code) next.code[h] = c.code;
+        if (c.mathT) next.mathT[h] = c.mathT;
+        if (c.room) next.room[h] = c.room;
+        if (c.lnc && c.lnc.teacher && "ABCDE".includes(c.lnc.key)) next.lncT[c.lnc.key] = c.lnc.teacher;
+      }
+      st.base = { ...st.base, homerooms, groups, gender, from: `${label} '${d.tab}' ${new Date().toLocaleString("ko-KR")}` };
+      st.config = next;
+      if (d.startSid) st.startSid = String(d.startSid).replace(/[^0-9]/g, "") || st.startSid;
+      $("[data-base-info]").textContent = `반영됨: ${label} 재원생 ${total}명${d.spare ? ` · 사여석 남 ${d.spare.M ?? "-"} / 여 ${d.spare.F ?? "-"}` : ""}`;
+      log({ name: "(재원생)" }, "", `${total}명`, `${label}에서 불러오기`);
+      msg(`${label}에서 불러왔습니다. 반별 인원표가 마스터와 같은지 확인해 주세요.`);
+      touch(); renderAll();
+    } catch (e) { console.error(e); msg(e.message, true); }
+  }
+
   // ── 버튼 ──
   el.addEventListener("click", (ev) => {
     const a = ev.target.closest("[data-act]")?.dataset.act;
     if (!a) return;
+    if (a === "master") loadFromMaster();
     if (a === "auto") runAuto(false);
     if (a === "redo") runAuto(true);
     if (a === "sid") {
