@@ -77,7 +77,7 @@ export const menu = [
   { id: "transfer",    label: "전입신고",  icon: "home",               ready: false },
   { group: "수업운영" },
   { id: "seating",     label: "모의고사 좌석", icon: "armchair",           ready: true, loader: () => import("../modules/seat.js") },
-  { id: "seat-import", label: "모의고사 좌석 원본 사용자 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/seat-import.js") },
+  { id: "seat-import", label: "모의고사 좌석 원본 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/seat-import.js") },
   { id: "scholarship", label: "장학 관리", icon: "award",              ready: true, loader: () => import("../modules/scholarship.js") },
   { id: "schol-import", label: "장학 관리 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/schol-import.js") },
   { id: "textbook",    label: "교재 입고", icon: "package-check",      ready: false },
