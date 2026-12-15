@@ -165,6 +165,7 @@ export async function mount(el, ctx) {
         <a class="btn btn-line" href="#cert-import">기존 발급 이력 가져오기</a>
         <button class="btn" type="button" data-pull>정규 마스터에서 불러오기</button>
         <button class="btn btn-line" type="button" data-pick>엑셀 올리기(예비)</button>
+        <span class="muted" style="font-size:12px">또는 엑셀 파일을 이 카드에 끌어다 놓기</span>
         <input type="file" class="file-input" accept=".xlsx,.xls,.csv" data-file tabindex="-1" aria-hidden="true">
       </div>
       <p class="notice notice-error" data-seal-warn hidden>직인 이미지가 없습니다. 레포 맨 위에 seal.png를 올리거나, 관리자가 '관리 › 연결 설정'에서 직인을 등록해야 증명서에 찍힙니다.</p>
@@ -304,9 +305,7 @@ export async function mount(el, ctx) {
 
   // 엑셀 올리기 (예비)
   card.querySelector("[data-pick]").addEventListener("click", () => card.querySelector("[data-file]").click());
-  card.querySelector("[data-file]").addEventListener("change", async (ev) => {
-    const file = ev.target.files[0];
-    ev.target.value = "";
+  async function handleFile(file) {
     if (!file) return;
     preview.hidden = false;
     preview.textContent = `파일을 읽는 중… (${file.name})`;
@@ -316,5 +315,20 @@ export async function mount(el, ctx) {
     } catch (e) {
       showError(e.message);
     }
+  }
+  card.querySelector("[data-file]").addEventListener("change", (ev) => {
+    const file = ev.target.files[0];
+    ev.target.value = "";
+    handleFile(file);
+  });
+  // 끌어다 놓기 (파일 선택 창이 막힌 PC 에서도 사용 가능)
+  card.addEventListener("dragover", (ev) => { ev.preventDefault(); card.classList.add("is-drag"); });
+  card.addEventListener("dragleave", (ev) => { if (!card.contains(ev.relatedTarget)) card.classList.remove("is-drag"); });
+  card.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    card.classList.remove("is-drag");
+    const file = ev.dataTransfer?.files?.[0];
+    if (file && /\.(xlsx|xls|csv)$/i.test(file.name)) handleFile(file);
+    else showError("엑셀(.xlsx·.xls)이나 CSV 파일을 끌어다 놓아 주세요.");
   });
 }
