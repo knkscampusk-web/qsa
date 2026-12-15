@@ -426,3 +426,12 @@ svg.lucide { width: 16px; height: 16px; stroke-width: 2; flex: none; }
 .qsa-hero-mark { font-family: var(--font-brand); font-size: 30px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; color: var(--ink); }
 .qsa-hero .qsa-full { font-size: 15px; }
 .login-full { margin: var(--s3) 0 0; font-size: 15px; }
+
+/* 로그인 화면 — 권한 요청 폼 */
+.req-form { display: grid; gap: var(--s2); margin-top: var(--s5); padding-top: var(--s5); border-top: 1px solid var(--line); text-align: left; }
+.req-form p { margin: 0; }
+.req-title { font-weight: 800; font-size: 15px; color: var(--ink); }
+.req-desc { font-size: 13px; color: var(--ink-3); margin-bottom: var(--s1); }
+.req-menus { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); padding: var(--s2) var(--s1); font-size: 13px; color: var(--ink-2); }
+.req-menus label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.req-form .btn { margin-top: var(--s1); }
