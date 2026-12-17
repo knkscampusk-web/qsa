@@ -9,6 +9,7 @@ import {
   collection, doc, getDoc, setDoc, writeBatch, getCountFromServer, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getLinkedApp } from "../core/firebase.js";
+import { bumpItemsVersion } from "../core/tb-items.js";
 
 const PARTS = [
   { src: "textbooks", dst: "textbook_items", label: "교재 목록·입고 확인" },
@@ -157,6 +158,7 @@ export async function mount(el, ctx) {
       await setDoc(doc(db, ...META), { copiedAt: serverTimestamp(), by: ctx.profile.email,
         counts: Object.fromEntries(PARTS.map((p) => [p.dst, Object.keys(source[p.src] || {}).length])) });
       await showMeta();
+      await bumpItemsVersion(db);   // 교재 화면들이 저장본 대신 새로 읽도록
       log(Object.values(states).every((s) => s === "일치") ? `복사 완료 (${done}건).` : "복사는 끝났지만 수가 다른 항목이 있습니다. 표를 확인하세요.", Object.values(states).some((s) => s !== "일치"));
     } catch (e) {
       console.error(e); log(`복사 중 오류가 났습니다 (${e.code || e.message}). 다시 복사하면 덮어써집니다.`, true);
