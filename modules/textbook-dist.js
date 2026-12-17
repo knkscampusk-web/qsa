@@ -15,6 +15,7 @@ import {
   collection, doc, onSnapshot, writeBatch, serverTimestamp, addDoc, deleteDoc, setDoc, query, where,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { ACCESS_REQUEST_URL } from "../core/config.js";
+import { watchItems } from "../core/tb-items.js";
 
 const ITEMS = "textbook_items";
 const LOG = "textbook_stocklog";   // 입출고 기록 (type out = 학생 배부, in = 재고 입고). 원본 RTDB inv_textbook_stocklog 에서 옮겨옴
@@ -325,8 +326,9 @@ export async function mount(el, ctx) {
   const $ = (s) => el.querySelector(s);
   const msg = (t, err = false) => { const m = $("[data-msg]"); m.textContent = t; m.style.color = err ? "var(--danger)" : ""; };
 
-  const unsub = onSnapshot(collection(db, ITEMS), (snap) => {
-    all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  // 교재 목록: 저장본 + 바뀐 것만 받기 (core/tb-items.js — 하루 읽기 사용량 절약)
+  const unsub = watchItems(db, (items) => {
+    all = items;
     setTimeout(render, 0);   // 포커스 이동이 끝난 뒤 그림 (입력 중인 칸 보호)
   }, (e) => msg(`교재 목록을 읽지 못했습니다 (${e.code}). 권한이나 보안 규칙을 확인하세요.`, true));
   ctx.track(() => unsub());
