@@ -2,6 +2,7 @@
 // 원본 「교재 입고 확인」의 실시간 DB(quetta-textbook)를 "읽기만" 해서
 //   ① JSON 백업 → ② QSA Firestore 로 복사합니다.
 //   textbooks → textbook_items (문서 ID 그대로: 신청ID_반코드) / manualEntries → textbook_manual / dsaConfig → textbook_meta/dsaConfig
+//   inv_textbook_stocklog → textbook_stocklog (입출고 기록: type in=재고 입고, out=학생 배부. 문서 ID 그대로)
 // 원본에는 어떤 쓰기·삭제도 하지 않습니다 (이 파일에 원본 쓰기 코드가 없음).
 import { getDatabase, ref, get } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import {
@@ -12,7 +13,9 @@ import { getLinkedApp } from "../core/firebase.js";
 const PARTS = [
   { src: "textbooks", dst: "textbook_items", label: "교재 목록·입고 확인" },
   { src: "manualEntries", dst: "textbook_manual", label: "수기 입력" },
+  { src: "inv_textbook_stocklog", dst: "textbook_stocklog", label: "입출고 기록 (학생별 배부·재고 입고)" },
 ];
+const KNOWN = ["textbooks", "manualEntries", "dsaConfig", "inv_textbook_stocklog"];
 const META = ["qsa_meta", "textbook_import"];
 const BATCH_DOCS = 400;
 const BATCH_BYTES = 4 * 1024 * 1024;
@@ -28,7 +31,7 @@ export async function mount(el, ctx) {
     <section class="card">
       <div class="card-head dark"><h2>교재 입고 원본 데이터 가져오기</h2></div>
       <div class="card-body">
-        <p class="muted" style="color:var(--ink-2);line-height:1.7">원본 교재 입고 확인 앱의 교재 목록·입고 확인 기록·수기 입력·DSA 업로드일을 QSA로 <b>복사</b>합니다. 원본은 읽기만 합니다.<br>
+        <p class="muted" style="color:var(--ink-2);line-height:1.7">원본 교재 입고 확인 앱의 교재 목록·입고 확인 기록·수기 입력·DSA 업로드일·입출고 기록(학생별 배부)을 QSA로 <b>복사</b>합니다. 원본은 읽기만 합니다.<br>
           순서: <b>① 원본 불러오기 → ② 백업 받기 → ③ QSA로 복사</b>. 다시 복사하면 같은 문서를 원본 내용으로 덮어씁니다.</p>
       </div>
     </section>
@@ -89,15 +92,23 @@ export async function mount(el, ctx) {
     try {
       const rdb = getDatabase(getLinkedApp("textbook"));
       source = {};
-      for (const k of ["textbooks", "manualEntries", "dsaConfig"]) {
+      for (const k of KNOWN) {
         log(`${k} 읽는 중…`);
         source[k] = (await get(ref(rdb, k))).val() || {};
       }
       const bad = Object.keys(source.textbooks).filter((id) => !okId(id));
+      // 원본 맨 위에 모르는 항목이 더 있는지 (이름만 확인, 옮기지는 않음)
+      let others = [];
+      try {
+        const url = getLinkedApp("textbook").options.databaseURL;
+        const top = await (await fetch(`${url}/.json?shallow=true`)).json();
+        if (top && typeof top === "object" && !top.error) others = Object.keys(top).filter((k) => !KNOWN.includes(k));
+      } catch (e) { /* 확인 못 해도 진행 */ }
       backedUp = false;
       renderRows(await qsaCounts().catch(() => ({})));
       btn("backup").disabled = false; btn("copy").disabled = true;
-      log(`원본을 불러왔습니다 (교재 ${Object.keys(source.textbooks).length}건${bad.length ? `, 옮길 수 없는 키 ${bad.length}건: ${bad.slice(0, 5).join(", ")}` : ""}). 다음으로 백업을 받아주세요.`, !!bad.length);
+      log(`원본을 불러왔습니다 (교재 ${Object.keys(source.textbooks).length}건, 입출고 기록 ${Object.keys(source.inv_textbook_stocklog).length}건${bad.length ? `, 옮길 수 없는 키 ${bad.length}건: ${bad.slice(0, 5).join(", ")}` : ""}). 다음으로 백업을 받아주세요.`
+        + (others.length ? ` ※ 원본에 옮기지 않는 항목이 더 있습니다: ${others.join(", ")} — 필요하면 교무에 알려주세요.` : ""), !!bad.length);
     } catch (e) {
       console.error(e); log(`원본을 불러오지 못했습니다 (${e.code || e.message}).`, true);
     } finally { btn("load").disabled = false; }
