@@ -364,7 +364,7 @@ export async function mount(el, ctx) {
         .sort((a, b) => { const ia = tOrder.findIndex((t) => t.name === a), ib = tOrder.findIndex((t) => t.name === b); return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib); });
       for (const n of names) {
         const sub = tOrder.find((t) => t.name === n)?.sub || "";
-        const cells = weekCols.map((w) => inMonth.filter((x) => x.학과 === d && x.강사 === n && x.week.key === w.key).sort((a, b) => a.date - b.date));
+        const cells = weekCols.map((w) => inMonth.filter((x) => x.학과 === d && x.강사 === n && x.week.key === w.key).sort((a, b) => a.date - b.date || a.title.localeCompare(b.title, "ko")));   // 같은 칸 안: 날짜순 → 같은 날이면 교재명순
         weekRows.push([d, `${n}T${sub ? ` (${sub})` : ""}`, ...cells.map((c) => c.map((x) => x.title).join(" / "))]);
         html += `<tr><td class="td-tname">${esc(n)}T${sub ? `<small>(${esc(sub)})</small>` : ""}</td>${cells.map((c) => `<td>${c.map((x) =>
           `<button type="button" class="td-wi w-${x.state}" data-g="${esc(x.sid)}|${x.week.key}" title="${esc(x.반.join(", "))}">${esc(x.title)}${x.moved ? ` <span class="mv">✎</span>` : ""}</button>`).join("")}</td>`).join("")}</tr>`;
