@@ -5,7 +5,7 @@
 //  · 학생별 배부: textbook_stocklog (out = 학생에게 나감, in = 재고 들어옴). 조회 + 배부 입력
 //  · 주차별 현황: 선생님 × 주차(월~금) 표. 배부일(배부 완료) → 배부예정일(날짜만 옮김) → 강의예정일 순으로 주차를 정함
 //    교재(신청ID)를 누르면 배부일을 골라 '배부 완료'(그 교재의 입고된 반 전부) 또는 '날짜만 옮기기'
-//  · 선생님 부제·순서: textbook_meta/teacherOrder { 학과: [{ name, sub }] } (교재 입고 권한만 수정)
+//  · 선생님 부제: textbook_meta/teacherOrder { 학과: [{ name, sub }] } (교재 입고 권한만 수정). 선생님 순서는 항상 가나다순
 //  · 배부현황 안의 화면은 위쪽 탭으로 늘려 갑니다 (PAGES 에 추가)
 import {
   collection, doc, onSnapshot, writeBatch, serverTimestamp, addDoc, deleteDoc, setDoc,
@@ -17,7 +17,7 @@ const PAGES = [
   ["class", "반별 배부"],
   ["week", "주차별 현황"],
   ["student", "학생별 배부"],
-  ["teachers", "선생님 부제·순서", "full"],   // full: 교재 입고 전체 권한(또는 관리자)만
+  ["teachers", "선생님 부제", "full"],   // full: 교재 입고 전체 권한(또는 관리자)만
 ];
 const ORDER = ["textbook_meta", "teacherOrder"];
 const DEPT_ORDER = ["국어", "수학", "영어", "탐구", "사탐", "과탐", "논술"];
@@ -113,9 +113,9 @@ export async function mount(el, ctx) {
     </section>
 
     <section class="card" data-panel="teachers" hidden>
-      <div class="card-head"><h2>선생님 부제·순서 (주차별 현황)</h2></div>
+      <div class="card-head"><h2>선생님 부제 (주차별 현황)</h2></div>
       <div class="card-body">
-        <p class="muted" style="font-size:13px;line-height:1.7">주차별 현황 표에 나오는 선생님 줄의 <b>부제</b>(예: Crux 문학)와 <b>순서</b>를 정합니다.<br>선생님 목록은 교재의 학과·강사로 자동으로 만들어지고, 입력하면 바로 저장됩니다.</p>
+        <p class="muted" style="font-size:13px;line-height:1.7">주차별 현황 표에 나오는 선생님 줄의 <b>부제</b>(예: Crux 문학)를 정합니다. 선생님은 가나다순으로 나옵니다.<br>선생님 목록은 교재의 학과·강사로 자동으로 만들어지고, 부제는 입력하면 바로 저장됩니다.</p>
         <div class="filters" style="margin-top:var(--s3)"><select class="select" data-t-dept aria-label="학과"></select><span class="muted" data-t-msg style="font-size:13px"></span></div>
         <div class="td-tlist" data-t-list></div>
       </div>
@@ -201,7 +201,7 @@ export async function mount(el, ctx) {
       .td-dlg-week { font-size: 13px; font-weight: 700; color: var(--teal-ink); margin-top: var(--s3); }
       .td-dlg-act { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s4); flex-wrap: wrap; }
       .td-tlist { margin-top: var(--s3); }
-      .td-trow { display: grid; grid-template-columns: 36px 150px 1fr 40px 40px; gap: var(--s2); align-items: center; padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+      .td-trow { display: grid; grid-template-columns: 36px 150px 1fr; gap: var(--s2); align-items: center; padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
       .td-trow b { color: var(--ink-3); text-align: center; }
       .td-trow .btn { padding: 6px; min-width: 0; justify-content: center; }
       .td-form { display: flex; gap: var(--s3); align-items: flex-end; flex-wrap: wrap; }
@@ -279,7 +279,7 @@ export async function mount(el, ctx) {
     if (page === "teachers") renderTeachers();
   }
 
-  // ── 선생님 부제·순서 (textbook_meta/teacherOrder) ──
+  // ── 선생님 부제 (textbook_meta/teacherOrder) ──
   let order = {};   // { 학과: [{ name, sub }] }
   const unsubOrder = onSnapshot(doc(db, ...ORDER), (d) => {
     order = (d.exists() && d.data()) || {};
@@ -288,12 +288,11 @@ export async function mount(el, ctx) {
   }, () => {});
   ctx.track(() => unsubOrder());
   const deptsOf = () => [...new Set(all.map((b) => b.학과).filter(Boolean))].sort((a, b) => deptRank(a) - deptRank(b) || a.localeCompare(b, "ko"));
-  // 학과의 선생님 순서: 저장된 순서 → 새로 생긴 선생님은 이름순으로 뒤에
+  // 학과의 선생님: 가나다순 + 저장된 부제
   function teachersOf(dept) {
-    const names = [...new Set(all.filter((b) => b.학과 === dept && b.강사).map((b) => b.강사))];
-    const saved = (order[dept] || []).filter((t) => names.includes(t.name));
-    const rest = names.filter((n) => !saved.some((t) => t.name === n)).sort((a, b) => a.localeCompare(b, "ko")).map((name) => ({ name, sub: "" }));
-    return [...saved, ...rest];
+    const names = [...new Set(all.filter((b) => b.학과 === dept && b.강사).map((b) => b.강사))].sort((a, b) => a.localeCompare(b, "ko"));
+    const saved = Array.isArray(order[dept]) ? order[dept] : [];
+    return names.map((name) => ({ name, sub: saved.find((t) => t.name === name)?.sub || "" }));
   }
   async function saveOrder(dept, list) {
     try {
@@ -308,19 +307,10 @@ export async function mount(el, ctx) {
     const list = teachersOf(sel.value);
     $("[data-t-list]").innerHTML = list.length ? list.map((t, i) => `<div class="td-trow" data-ti="${i}">
       <b>${i + 1}</b><span>${esc(t.name)}T</span>
-      <input class="input" data-t-sub value="${esc(t.sub || "")}" placeholder="부제 (예: Crux 문학)">
-      <button class="btn btn-line" type="button" data-t-up ${i ? "" : "disabled"} title="위로">▲</button>
-      <button class="btn btn-line" type="button" data-t-down ${i < list.length - 1 ? "" : "disabled"} title="아래로">▼</button></div>`).join("")
+      <input class="input" data-t-sub value="${esc(t.sub || "")}" placeholder="부제 (예: Crux 문학)"></div>`).join("")
       : `<p class="muted">이 학과에 선생님이 없습니다.</p>`;
   }
   $("[data-t-dept]").addEventListener("change", () => { $("[data-t-msg]").textContent = ""; renderTeachers(); });
-  $("[data-t-list]").addEventListener("click", (e) => {
-    const up = e.target.closest("[data-t-up]"), down = e.target.closest("[data-t-down]"); if (!up && !down) return;
-    const dept = $("[data-t-dept]").value, list = teachersOf(dept), i = Number(e.target.closest("[data-ti]").dataset.ti), j = up ? i - 1 : i + 1;
-    if (j < 0 || j >= list.length) return;
-    [list[i], list[j]] = [list[j], list[i]];
-    order[dept] = list; renderTeachers(); saveOrder(dept, list);
-  });
   $("[data-t-list]").addEventListener("change", (e) => {
     if (!e.target.matches("[data-t-sub]")) return;
     const dept = $("[data-t-dept]").value, list = teachersOf(dept), i = Number(e.target.closest("[data-ti]").dataset.ti);
