@@ -2,7 +2,11 @@
 //  · 입고 확인된 교재(textbook_items, 1줄 = 신청ID+반)마다 반 단위 배부 완료·배부 수량·메모를 기록
 //  · 권한: 관리자, 'textbook'(교재 입고 전체) 또는 'textbook-dist'(배부현황만, CM용)
 //    'textbook-dist' 는 교재를 읽고 배부 칸(배부완료·배부일·배부자·배부수량·배부메모)만 고칠 수 있음 (보안 규칙)
-//  · 학생별 배부: textbook_stocklog (out = 학생에게 나감, in = 재고 들어옴). 조회 + 배부 입력
+//  · 학생별 배부: textbook_stocklog (out = 학생에게 나감, in = 재고 들어옴)
+//      - 지급: 학번 스캔 → 바코드 PC의 'DSA 조회 도우미'(127.0.0.1:5000)가 오늘 바뀐 수업 선생님을 알려줌
+//              → 선생님 교재(사용기한 임박순, 재고 = 입고합 − 지급합) → 지급 −1. 도우미가 꺼져 있으면 선생님 직접 선택
+//      - 재고 관리: +입고, 재고조사 엑셀 양식 내려받기/올리기(현재고를 엑셀 값으로 보정)
+//      - 입출고 기록: 조회·검색·취소(삭제)
 //  · 주차별 현황: 선생님 × 주차(월~금) 표. 배부일(배부 완료) → 배부예정일(날짜만 옮김) → 강의예정일 순으로 주차를 정함
 //    교재(신청ID)를 누르면 배부일을 골라 '배부 완료'(그 교재의 입고된 반 전부) 또는 '날짜만 옮기기'
 //  · 선생님 부제: textbook_meta/teacherOrder { 학과: [{ name, sub }] } (교재 입고 권한만 수정). 선생님 순서는 항상 가나다순
@@ -20,6 +24,14 @@ const PAGES = [
   ["teachers", "선생님 부제", "full"],   // full: 교재 입고 전체 권한(또는 관리자)만
 ];
 const ORDER = ["textbook_meta", "teacherOrder"];
+const HELPER_URL = "http://127.0.0.1:5000";   // 바코드 PC의 DSA 조회 도우미
+const XLSX_URL = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+function loadScript(globalName, src) {
+  if (window[globalName]) return Promise.resolve();
+  return new Promise((res, rej) => { const t = document.createElement("script"); t.src = src; t.onload = res; t.onerror = () => rej(new Error("스크립트를 불러오지 못했습니다")); document.head.append(t); });
+}
+// 파피 신청제목 앞의 '강사명 - ' 떼기 (기존 교재 스테이션과 같은 규칙)
+const cleanTitle = (raw) => String(raw || "").replace(/^[가-힣]{2,4}(\s*,\s*[가-힣]{2,4})*\s*[-–]\s*/, "").replace(/\s{2,}/g, " ").trim();
 const DEPT_ORDER = ["국어", "수학", "영어", "탐구", "사탐", "과탐", "논술"];
 
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -141,7 +153,50 @@ export async function mount(el, ctx) {
     </dialog>
 
     <section class="card" data-panel="student" hidden>
-      <div class="card-head"><h2>배부 입력</h2></div>
+      <div class="card-body td-tabs-body">
+        <div class="seg">
+          <button type="button" data-sub="give" class="on">지급</button>
+          <button type="button" data-sub="stock">재고 관리</button>
+          <button type="button" data-sub="log">입출고 기록</button>
+        </div>
+        <span class="muted td-helper" data-helper>DSA 도우미 확인 중…</span>
+        <span style="flex:1"></span>
+        <span class="muted" style="font-size:13px" data-today-out></span>
+      </div>
+    </section>
+
+    <section class="card" data-panel="student" data-subp="give" hidden>
+      <div class="card-head"><h2>학번 스캔</h2></div>
+      <div class="card-body">
+        <input class="input td-scan" data-scan placeholder="학번 바코드 스캔 또는 입력 후 Enter" autocomplete="off">
+        <p class="muted td-scan-stat" data-scan-stat></p>
+        <div class="filters" style="margin-top:var(--s2)">
+          <span class="muted" style="font-size:13px">도우미가 꺼져 있거나 바뀐 수업이 없으면 선생님을 직접 고르세요</span>
+          <select class="select" data-pick-t aria-label="선생님 직접 고르기"><option value="">선생님 직접 고르기</option></select>
+        </div>
+        <div class="td-tcards" data-tcards></div>
+      </div>
+    </section>
+
+    <section class="card" data-panel="student" data-subp="stock" hidden>
+      <div class="card-head"><h2>재고 관리</h2><span class="muted" data-inv-count></span></div>
+      <div class="card-body">
+        <p class="muted" style="font-size:13px;line-height:1.7">입고 확인된 교재마다 <b>현재 재고 = 입고합 − 지급합</b>입니다. 들어온 수량은 [+입고]로 기록하세요. 파피 수량은 참고용입니다.<br>
+          재고조사 때는 양식을 내려받아 <b>현재 남은 수량</b>을 적어 올리면, 차이만큼 '재고조사 보정' 입고 기록이 남아 현재고가 엑셀 값으로 맞춰집니다.</p>
+        <div class="filters" style="margin-top:var(--s3)">
+          <input class="input" data-inv-q placeholder="교재명·선생님·반 검색" style="flex:1;min-width:220px">
+          <button class="btn btn-line" type="button" data-tmpl><i data-lucide="file-down"></i>양식 내려받기</button>
+          <label class="btn btn-line" style="cursor:pointer"><i data-lucide="file-up"></i>엑셀 올리기<input type="file" data-xlsx accept=".xlsx,.xls,.csv" hidden></label>
+        </div>
+        <div data-upl style="margin-top:var(--s2);font-size:13px"></div>
+        <div class="table-wrap" style="margin-top:var(--s3);max-height:60vh;overflow:auto">
+          <table class="table"><thead><tr><th>선생님</th><th class="left">교재명</th><th>반</th><th>사용기한</th><th>파피</th><th>입고합</th><th>지급합</th><th>현재</th><th></th></tr></thead><tbody data-inv-rows></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" data-panel="student" data-subp="give" hidden>
+      <div class="card-head"><h2>직접 입력 (여러 명·여러 권)</h2></div>
       <div class="card-body">
         <form class="td-form" data-sform>
           <label class="td-f td-f-wide"><span>교재 (입고 확인된 교재에서 검색)</span>
@@ -156,7 +211,7 @@ export async function mount(el, ctx) {
       </div>
     </section>
 
-    <section class="card" data-panel="student" hidden>
+    <section class="card" data-panel="student" data-subp="log" hidden>
       <div class="card-head"><h2>입출고 기록</h2><span class="muted" data-s-count></span></div>
       <div class="card-body">
         <div class="td-sum" data-s-sum></div>
@@ -179,6 +234,33 @@ export async function mount(el, ctx) {
     </section>
 
     <style>
+      .td-helper { font-size: 13px; font-weight: 600; }
+      .td-helper.on { color: var(--teal-ink); }
+      .td-helper.off { color: #C2410C; }
+      .td-scan { width: 100%; font-size: 26px; font-weight: 800; text-align: center; letter-spacing: 2px; padding: 14px; }
+      .td-scan-stat { margin-top: var(--s2); font-size: 14px; text-align: center; min-height: 20px; }
+      .td-tcards { display: flex; flex-direction: column; gap: var(--s3); margin-top: var(--s4); }
+      .td-tcard { border: 1px solid var(--line); border-radius: var(--r-sm); background: rgba(255,255,255,.75); overflow: hidden; }
+      .td-tcard-h { width: 100%; display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border: 0; background: transparent; font: inherit; cursor: pointer; text-align: left; }
+      .td-tcard-h:hover { background: rgba(26,165,175,.06); }
+      .td-subj { font-size: 12px; font-weight: 700; color: var(--teal-ink); background: rgba(26,165,175,.12); padding: 3px 10px; border-radius: 999px; }
+      .td-tcard-h b { font-size: 17px; color: var(--ink); }
+      .td-tcard-h .chev { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+      .td-tcard-body { border-top: 1px solid var(--line); padding: var(--s2) var(--s4) var(--s3); }
+      .td-brow { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+      .td-brow:last-child { border-bottom: 0; }
+      .td-brow.is-exp { opacity: .5; }
+      .td-brow .t { flex: 1; min-width: 0; }
+      .td-brow .t b { display: block; font-size: 14px; color: var(--ink); }
+      .td-brow .t small { font-size: 12px; color: var(--ink-3); }
+      .td-due { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-right: 4px; }
+      .td-due.exp { background: rgba(220,38,38,.1); color: var(--danger); }
+      .td-due.soon { background: rgba(255,184,0,.18); color: #9A5B00; }
+      .td-due.ok { background: rgba(26,165,175,.1); color: var(--teal-ink); }
+      .td-due.none { background: rgba(35,31,32,.06); color: var(--ink-3); }
+      .td-stock { font-size: 13px; color: var(--ink-3); white-space: nowrap; }
+      .td-stock b { font-size: 18px; color: var(--teal-ink); }
+      .td-stock.zero b { color: var(--danger); }
       .td-legend { font-size: 12px; color: var(--ink-3); margin-top: var(--s2); }
       .td-legend span { font-weight: 700; }
       .td-board-wrap { margin-top: var(--s3); max-height: 66vh; overflow: auto; }
@@ -249,7 +331,7 @@ export async function mount(el, ctx) {
   let logs = [];
   const unsubLog = onSnapshot(collection(db, LOG), (snap) => {
     logs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    if (page === "student") renderStudent();
+    if (page === "student") { renderGive(); renderStock(); renderStudent(); }
   }, (e) => msg(`입출고 기록을 읽지 못했습니다 (${e.code}). 보안 규칙을 확인하세요.`, true));
   ctx.track(() => unsubLog());
 
@@ -265,8 +347,19 @@ export async function mount(el, ctx) {
   el.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => {
     page = b.dataset.page;
     el.querySelectorAll("[data-page]").forEach((x) => x.classList.toggle("on", x === b));
-    el.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== page; });
+    showPanels();
     render();
+  }));
+  let sub = "give";
+  function showPanels() {
+    el.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== page || (!!p.dataset.subp && p.dataset.subp !== sub); });
+    if (page === "student") checkHelper();
+  }
+  el.querySelectorAll("[data-sub]").forEach((b) => b.addEventListener("click", () => {
+    sub = b.dataset.sub;
+    el.querySelectorAll("[data-sub]").forEach((x) => x.classList.toggle("on", x === b));
+    showPanels(); render();
+    if (sub === "give") $("[data-scan]").focus();
   }));
 
   function render() {
@@ -274,7 +367,7 @@ export async function mount(el, ctx) {
     const doneN = got.filter((b) => b.배부완료).length;
     $("[data-stat]").textContent = `배부 완료 ${doneN} / 입고 완료 ${got.length}`;
     if (page === "class") renderClass(got, doneN);
-    if (page === "student") { renderBooks(got); renderStudent(); }
+    if (page === "student") { renderBooks(got); renderGive(); renderStock(); renderStudent(); }
     if (page === "week") renderWeek();
     if (page === "teachers") renderTeachers();
   }
@@ -532,6 +625,187 @@ export async function mount(el, ctx) {
     if (!confirm(`${l.학번 || ""} · ${l.책제목 || ""} · ${l.수량 ?? ""}권\n이 기록을 삭제할까요? 되돌릴 수 없습니다.`)) return;
     try { await deleteDoc(doc(db, LOG, l.id)); msg("기록을 삭제했습니다."); }
     catch (er) { msg(`삭제하지 못했습니다 (${er.code || er.message}). 본인이 남긴 기록만 지울 수 있습니다.`, true); }
+  });
+
+  // ── 재고 계산 (invId 별 입고합 − 지급합) ──
+  function stockMap() {
+    const m = new Map();
+    for (const l of logs) {
+      const k = String(l.invId || ""); if (!k) continue;
+      const x = m.get(k) || { in: 0, out: 0 };
+      if (l.type === "in") x.in += Number(l.수량) || 0;
+      if (l.type === "out") x.out += Number(l.수량) || 0;
+      m.set(k, x);
+    }
+    return m;
+  }
+  const confirmed = () => all.filter((b) => b.입고확인);
+  const daysLeft = (v) => { const d = parseDateStr(v); if (!d) return null; const t = new Date(); t.setHours(0, 0, 0, 0); return Math.round((d - t) / 86400000); };
+  function dueBadge(v) {
+    const dl = daysLeft(v);
+    if (dl === null) return `<span class="td-due none">기한없음</span>`;
+    if (dl < 0) return `<span class="td-due exp">만료 ${-dl}일</span>`;
+    if (dl <= 7) return `<span class="td-due soon">${dl === 0 ? "오늘까지" : "D-" + dl}</span>`;
+    return `<span class="td-due ok">D-${dl}</span>`;
+  }
+  const dueKey = (v) => { const dl = daysLeft(v); return dl === null ? [1, 0] : dl >= 0 ? [0, dl] : [2, -dl]; };   // 유효(임박순) → 기한없음 → 만료
+
+  // ── 지급: 학번 스캔 → DSA 도우미 → 선생님 카드 → 교재 지급 ──
+  let helperOk = false, curStudent = { 학번: "", 이름: "" }, cardTeachers = [], openCards = new Set();
+  async function checkHelper() {
+    const h = $("[data-helper]");
+    try {
+      const r = await fetch(`${HELPER_URL}/health`, { cache: "no-store" });
+      const d = await r.json();
+      helperOk = !!d.ready;
+      h.textContent = helperOk ? "DSA 도우미 연결됨" : `DSA 도우미 준비 안 됨${d.err ? ` (${d.err})` : ""}`;
+    } catch (e) { helperOk = false; h.textContent = "DSA 도우미 꺼짐 — 바코드 PC에서 '실행.bat'을 켜 주세요 (선생님 직접 고르기는 가능)"; }
+    h.className = `muted td-helper ${helperOk ? "on" : "off"}`;
+  }
+  $("[data-scan]").addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter") return;
+    const v = e.target.value.trim(); if (!v) return;
+    e.target.value = "";
+    curStudent = { 학번: v, 이름: "" }; cardTeachers = []; openCards = new Set(); renderGive();
+    $("[data-scan-stat]").textContent = "DSA 조회 중…";
+    try {
+      const d = await (await fetch(`${HELPER_URL}/lookup?hakbeon=${encodeURIComponent(v)}`, { cache: "no-store" })).json();
+      if (!d.ok) { $("[data-scan-stat]").textContent = `${d.msg} · 학번 ${v} — 선생님을 직접 골라 지급할 수 있습니다.`; return; }
+      curStudent = { 학번: v, 이름: d.학생명 || "" };
+      cardTeachers = (d.classes || []).map((c) => ({ 과목: c.과목 || "", 선생님: c.선생님 }));
+      $("[data-scan-stat]").textContent = `학번 ${v}${d.학생명 ? ` · ${d.학생명}` : ""} · 오늘(${d.today}) 변경된 수업 ${cardTeachers.length}개`
+        + (cardTeachers.length ? "" : " — 바뀐 수업이 없습니다. 필요하면 선생님을 직접 고르세요.");
+      if (cardTeachers.length === 1) openCards.add(cardTeachers[0].선생님);
+    } catch (er) {
+      helperOk = false; checkHelper();
+      $("[data-scan-stat]").textContent = `DSA 도우미에 연결하지 못했습니다 · 학번 ${v} — 선생님을 직접 골라 지급하세요.`;
+    }
+    renderGive();
+  });
+  $("[data-pick-t]").addEventListener("change", (e) => {
+    const t = e.target.value; e.target.value = ""; if (!t) return;
+    if (!curStudent.학번) { msg("먼저 학번을 스캔하거나 입력하세요.", true); $("[data-scan]").focus(); return; }
+    if (!cardTeachers.some((c) => c.선생님 === t)) cardTeachers.push({ 과목: "직접 선택", 선생님: t });
+    openCards.add(t); renderGive();
+  });
+  function teacherBooks(t, sm) {
+    return confirmed().filter((b) => String(b.강사 || "").trim() === t)
+      .map((b) => ({ b, 재고: (sm.get(b.id)?.in || 0) - (sm.get(b.id)?.out || 0) }))
+      .sort((x, y) => { const a = dueKey(x.b.교재사용기한), c = dueKey(y.b.교재사용기한); return a[0] - c[0] || a[1] - c[1] || cleanTitle(x.b.신청제목).localeCompare(cleanTitle(y.b.신청제목), "ko"); });
+  }
+  function renderGive() {
+    const sm = stockMap();
+    const today = ymdOf(new Date());
+    const outToday = logs.filter((l) => l.type === "out" && String(l.ts || "").slice(0, 10) === today).reduce((n, l) => n + (Number(l.수량) || 0), 0);
+    $("[data-today-out]").textContent = `오늘 지급 ${outToday}권`;
+    const ps = $("[data-pick-t]");
+    ps.innerHTML = `<option value="">선생님 직접 고르기</option>` + [...new Set(confirmed().map((b) => String(b.강사 || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko")).map((t) => `<option>${esc(t)}</option>`).join("");
+    $("[data-tcards]").innerHTML = cardTeachers.map((c) => {
+      const open = openCards.has(c.선생님);
+      const list = open ? teacherBooks(c.선생님, sm) : [];
+      return `<div class="td-tcard" data-tc="${esc(c.선생님)}">
+        <button type="button" class="td-tcard-h" data-tc-toggle><span class="td-subj">${esc(c.과목)}</span><b>${esc(c.선생님)} 선생님</b><span class="chev">${open ? "교재 숨기기 ▴" : "교재 보기 ▾"}</span></button>
+        ${open ? `<div class="td-tcard-body">${list.length ? list.map(({ b, 재고 }) => { const dl = daysLeft(b.교재사용기한); return `<div class="td-brow ${dl !== null && dl < 0 ? "is-exp" : ""}">
+          <div class="t"><b>${esc(cleanTitle(b.신청제목))}</b><small>${dueBadge(b.교재사용기한)}${esc(b.반이름 || b.반코드 || "")} · ${esc(b.학과 || "")}${b.교재사용기한 ? ` · ${esc(fmtDate(b.교재사용기한))}` : ""}</small></div>
+          <span class="td-stock ${재고 <= 0 ? "zero" : ""}"><b>${재고}</b> 권</span>
+          <button class="btn" type="button" data-give="${esc(b.id)}" ${재고 <= 0 ? "disabled" : ""}>${재고 <= 0 ? "재고 없음" : "지급 −1"}</button></div>`; }).join("")
+          : `<p class="muted">이 선생님의 입고 확인된 교재가 없습니다.</p>`}</div>` : ""}</div>`;
+    }).join("");
+  }
+  $("[data-tcards]").addEventListener("click", async (e) => {
+    const tg = e.target.closest("[data-tc-toggle]");
+    if (tg) { const t = tg.closest("[data-tc]").dataset.tc; openCards.has(t) ? openCards.delete(t) : openCards.add(t); renderGive(); return; }
+    const gv = e.target.closest("[data-give]"); if (!gv) return;
+    const b = all.find((x) => x.id === gv.dataset.give); if (!b) return;
+    if (!curStudent.학번) { msg("먼저 학번을 스캔하세요.", true); return; }
+    const sm = stockMap(); if (((sm.get(b.id)?.in || 0) - (sm.get(b.id)?.out || 0)) < 1) { msg("재고가 부족합니다.", true); return; }
+    gv.disabled = true;
+    try {
+      await addDoc(collection(db, LOG), {
+        type: "out", invId: b.id, 책제목: cleanTitle(b.신청제목), 선생님: b.강사 || "", 학과: b.학과 || "",
+        학생: curStudent.이름 || curStudent.학번, 학번: curStudent.학번, 수량: 1, ts: new Date().toISOString(),
+        입력자: myEmail, 입력자이름: whoAmI(), 출처: "qsa", 등록: serverTimestamp(),
+      });
+      msg(`${cleanTitle(b.신청제목)} 지급 완료 (${curStudent.학번}${curStudent.이름 ? ` ${curStudent.이름}` : ""})`);
+    } catch (er) { msg(`지급 기록을 남기지 못했습니다 (${er.code || er.message})`, true); gv.disabled = false; }
+  });
+
+  // ── 재고 관리 ──
+  $("[data-inv-q]").addEventListener("input", renderStock);
+  function renderStock() {
+    const sm = stockMap(), q = $("[data-inv-q]").value.trim().toLowerCase();
+    const list = confirmed().filter((b) => !q || [cleanTitle(b.신청제목), b.강사, b.반이름, b.반코드].some((v) => String(v || "").toLowerCase().includes(q)))
+      .sort((a, b) => String(a.강사 || "").localeCompare(String(b.강사 || ""), "ko") || cleanTitle(a.신청제목).localeCompare(cleanTitle(b.신청제목), "ko"));
+    $("[data-inv-count]").textContent = `${confirmed().length}종`;
+    $("[data-inv-rows]").innerHTML = list.slice(0, 1500).map((b) => {
+      const x = sm.get(b.id) || { in: 0, out: 0 }, cur = x.in - x.out;
+      return `<tr><td>${esc(b.강사 || "")}</td><td class="left">${esc(cleanTitle(b.신청제목))}</td><td>${esc(b.반이름 || b.반코드 || "")}</td><td>${dueBadge(b.교재사용기한)}</td>
+        <td>${inQty(b)}</td><td>${x.in}</td><td>${x.out}</td><td style="font-weight:800;color:${cur <= 0 ? "var(--danger)" : "var(--teal-ink)"}">${cur}</td>
+        <td><button class="btn btn-line" type="button" data-instk="${esc(b.id)}">+입고</button></td></tr>`;
+    }).join("") || `<tr><td colspan="9" class="muted" style="padding:var(--s6)">입고 확인된 교재가 없습니다</td></tr>`;
+  }
+  $("[data-inv-rows]").addEventListener("click", async (e) => {
+    const bt = e.target.closest("[data-instk]"); if (!bt) return;
+    const b = all.find((x) => x.id === bt.dataset.instk); if (!b) return;
+    const n = prompt(`[${cleanTitle(b.신청제목)} · ${b.반이름 || b.반코드 || ""}]\n들어온 수량을 입력하세요`, ""); if (n === null) return;
+    const qty = parseInt(n, 10); if (!qty || qty <= 0) { msg("1 이상의 숫자를 입력하세요.", true); return; }
+    try {
+      await addDoc(collection(db, LOG), { type: "in", invId: b.id, 책제목: cleanTitle(b.신청제목), 선생님: b.강사 || "", 학과: b.학과 || "", 수량: qty, ts: new Date().toISOString(),
+        입력자: myEmail, 입력자이름: whoAmI(), 출처: "qsa", 등록: serverTimestamp() });
+      msg(`${cleanTitle(b.신청제목)} +${qty}권 입고`);
+    } catch (er) { msg(`입고 기록을 남기지 못했습니다 (${er.code || er.message})`, true); }
+  });
+  $("[data-tmpl]").addEventListener("click", async () => {
+    try { await loadScript("XLSX", XLSX_URL); } catch (e) { msg(e.message, true); return; }
+    const sm = stockMap();
+    const rows = [["선생님", "교재명", "반", "ID", "현재수량"], ...confirmed()
+      .sort((a, b) => String(a.강사 || "").localeCompare(String(b.강사 || ""), "ko") || cleanTitle(a.신청제목).localeCompare(cleanTitle(b.신청제목), "ko"))
+      .map((b) => { const x = sm.get(b.id) || { in: 0, out: 0 }; return [b.강사 || "", cleanTitle(b.신청제목), b.반이름 || b.반코드 || "", b.id, x.in - x.out]; })];
+    const ws = XLSX.utils.aoa_to_sheet(rows); ws["!cols"] = [{ wch: 12 }, { wch: 40 }, { wch: 12 }, { wch: 16 }, { wch: 10 }];
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "재고");
+    XLSX.writeFile(wb, `QUETTA_재고양식_${ymdOf(new Date())}.xlsx`);
+  });
+  let pendingUp = [];
+  $("[data-xlsx]").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    try { await loadScript("XLSX", XLSX_URL); } catch (er) { msg(er.message, true); return; }
+    const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+    const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
+    const head = (data[0] || []).map((h) => String(h || "").trim());
+    const col = (name, def) => { const i = head.indexOf(name); return i >= 0 ? i : def; };
+    const cT = col("선생님", 0), cB = col("교재명", 1), cId = col("ID", -1), cQ = col("현재수량", head.length >= 5 ? 4 : 2);
+    const norm = (v) => String(v || "").replace(/\s+/g, "").toLowerCase();
+    const sm = stockMap(), books = confirmed(), fails = [];
+    pendingUp = [];
+    for (const r of data.slice(1)) {
+      if (!r || !r.length) continue;
+      const t = String(r[cT] || "").trim(), title = String(r[cB] || "").trim(), qty = parseInt(r[cQ], 10);
+      if (!t && !title) continue;
+      if (isNaN(qty)) { fails.push(`${t}/${title} (수량 없음)`); continue; }
+      let b = cId >= 0 && r[cId] ? books.find((x) => x.id === String(r[cId]).trim()) : null;
+      if (!b) { const c = books.filter((x) => String(x.강사 || "").trim() === t && norm(cleanTitle(x.신청제목)) === norm(title)); if (c.length === 1) b = c[0]; }
+      if (!b) { fails.push(`${t}/${title} (매칭 실패)`); continue; }
+      const x = sm.get(b.id) || { in: 0, out: 0 };
+      pendingUp.push({ b, now: x.in - x.out, target: Math.max(0, qty) });
+    }
+    const changed = pendingUp.filter((u) => u.target !== u.now);
+    $("[data-upl]").innerHTML = `<b>${pendingUp.length}종</b> 확인 · 바뀌는 것 <b>${changed.length}종</b>${fails.length ? ` · <span style="color:var(--danger)">매칭 실패 ${fails.length}종: ${esc(fails.slice(0, 6).join(", "))}${fails.length > 6 ? " …" : ""}</span>` : ""}
+      ${changed.length ? `<div class="muted" style="margin:4px 0">예: ${esc(changed.slice(0, 4).map((u) => `${cleanTitle(u.b.신청제목)} ${u.now}→${u.target}`).join(", "))}</div><button class="btn" type="button" data-apply>이대로 재고 반영</button>` : ""}`;
+  });
+  $("[data-upl]").addEventListener("click", async (e) => {
+    if (!e.target.closest("[data-apply]")) return;
+    const changed = pendingUp.filter((u) => u.target !== u.now);
+    if (!changed.length || !confirm(`${changed.length}종의 현재고를 엑셀 값으로 맞춥니다 (차이만큼 '재고조사 보정' 입고 기록). 진행할까요?`)) return;
+    const now = new Date().toISOString();
+    try {
+      for (let i = 0; i < changed.length; i += 400) {
+        const bt = writeBatch(db);
+        changed.slice(i, i + 400).forEach((u) => bt.set(doc(collection(db, LOG)), { type: "in", invId: u.b.id, 책제목: cleanTitle(u.b.신청제목), 선생님: u.b.강사 || "", 학과: u.b.학과 || "",
+          수량: u.target - u.now, 메모: "재고조사 보정", ts: now, 입력자: myEmail, 입력자이름: whoAmI(), 출처: "qsa", 등록: serverTimestamp() }));
+        await bt.commit();
+      }
+      $("[data-upl]").innerHTML = `<b style="color:var(--teal-ink)">완료: ${changed.length}종 재고 반영</b>`; pendingUp = [];
+    } catch (er) { msg(`반영하지 못했습니다 (${er.code || er.message})`, true); }
   });
 
   // ── 반별 배부 체크 ──
