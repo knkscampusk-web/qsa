@@ -75,6 +75,7 @@ export const linkedProjects = {
 // ready:false 인 항목은 "준비 중"으로 비활성 표시됩니다.
 // hidden:true 인 항목은 사이드바에 보이지 않고 다른 화면의 버튼으로만 들어갑니다.
 // 권한: 메뉴 ID(또는 perm)가 계정의 menus 에 있어야 보입니다. adminOnly 는 관리자만.
+//       also: [다른 메뉴 ID] 가 있으면 그 권한으로도 들어올 수 있습니다.
 // 새 모듈을 이식하면 loader 를 채우고 ready:true 로 바꾸면 됩니다.
 export const menu = [
   { id: "home",        label: "홈",        icon: "house",              ready: true,  loader: () => import("../modules/home.js") },
@@ -88,7 +89,11 @@ export const menu = [
   { id: "seat-import", label: "모의고사 좌석 원본 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/seat-import.js") },
   { id: "scholarship", label: "장학 관리", icon: "award",              ready: true, loader: () => import("../modules/scholarship.js") },
   { id: "schol-import", label: "장학 관리 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/schol-import.js") },
-  { id: "textbook",    label: "교재 입고", icon: "package-check",      ready: true, loader: () => import("../modules/textbook.js") },
+  { label: "교재 입고", icon: "package-check", children: [
+    { id: "textbook",      label: "입고 확인", ready: true, loader: () => import("../modules/textbook.js") },
+    // 배부현황: 'textbook-dist' 권한(CM용, 배부 칸만 수정) 또는 교재 입고 전체 권한('textbook')으로 들어옴
+    { id: "textbook-dist", label: "배부현황",  ready: true, also: ["textbook"], loader: () => import("../modules/textbook-dist.js") },
+  ] },
   { id: "textbook-import", label: "교재 입고 원본 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/textbook-import.js") },
   { id: "lecture",     label: "특강 관리", icon: "presentation",       ready: false },
   { group: "유틸리티" },
@@ -122,7 +127,8 @@ export function canSee(profile, item) {
   if (item.id === "home") return true;
   if (profile.role === "admin") return true;
   if (item.adminOnly) return false;
-  return (profile.menus || []).includes(permOf(item));
+  const mine = profile.menus || [];
+  return mine.includes(permOf(item)) || (item.also || []).some((p) => mine.includes(p));
 }
 
 // 계정 관리에서 체크박스로 줄 수 있는 메뉴 (홈·숨김·관리자 전용 제외, 준비 중 포함)
