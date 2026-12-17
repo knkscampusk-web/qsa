@@ -14,10 +14,10 @@
 {
   "imports": {
     "./core/auth.js": "./core/auth.js?v=20261215142011",
-    "./core/config.js": "./core/config.js?v=20261215142011",
+    "./core/config.js": "./core/config.js?v=20261217111500",
     "./core/firebase.js": "./core/firebase.js?v=20261215142011",
     "./core/router.js": "./core/router.js?v=20261215142011",
-    "./modules/accounts.js": "./modules/accounts.js?v=20261215142011",
+    "./modules/accounts.js": "./modules/accounts.js?v=20261217111500",
     "./modules/cert-import.js": "./modules/cert-import.js?v=20261215142011",
     "./modules/cert.js": "./modules/cert.js?v=20261215165000",
     "./modules/cert/legacy.js": "./modules/cert/legacy.js?v=20261215142011",
@@ -28,7 +28,7 @@
     "./modules/enroll.js": "./modules/enroll.js?v=20261215142011",
     "./modules/enroll/legacy.js": "./modules/enroll/legacy.js?v=20261215142011",
     "./modules/forest-week.js": "./modules/forest-week.js?v=20261215142011",
-    "./modules/home.js": "./modules/home.js?v=20261215165000",
+    "./modules/home.js": "./modules/home.js?v=20261217111500",
     "./modules/schol-import.js": "./modules/schol-import.js?v=20261215142011",
     "./modules/scholarship.js": "./modules/scholarship.js?v=20261215142011",
     "./modules/seat-import.js": "./modules/seat-import.js?v=20261215142011",
@@ -36,7 +36,8 @@
     "./modules/settings.js": "./modules/settings.js?v=20261215142011",
     "./modules/sms.js": "./modules/sms.js?v=20261215142011",
     "./modules/textbook-import.js": "./modules/textbook-import.js?v=20261215142011",
-    "./modules/textbook.js": "./modules/textbook.js?v=20261217103000"
+    "./modules/textbook-dist.js": "./modules/textbook-dist.js?v=20261217111500",
+    "./modules/textbook.js": "./modules/textbook.js?v=20261217111500"
   }
 }
 </script>
@@ -123,10 +124,25 @@
           <button type="button" id="btnUser" aria-haspopup="true" aria-expanded="false"><span id="userName"></span><i data-lucide="chevron-down"></i></button>
           <div class="dropdown" id="userDrop" hidden>
             <div class="who" id="userEmail"></div>
+            <button type="button" id="btnProfile"><i data-lucide="user-pen"></i>내 이름·부서 수정</button>
             <button type="button" id="btnLogout"><i data-lucide="log-out"></i>로그아웃</button>
           </div>
         </div>
       </header>
+
+      <dialog id="profDlg" class="prof-dlg">
+        <form method="dialog" id="profForm">
+          <h2>내 이름·부서 수정</h2>
+          <p class="muted">이름과 부서만 바꿀 수 있습니다. 역할·메뉴 권한은 교무 관리자에게 요청하세요.</p>
+          <label class="acc-field"><span>이름</span><input class="input" id="profName" maxlength="50" required></label>
+          <label class="acc-field"><span>부서</span><input class="input" id="profDept" maxlength="30" required></label>
+          <p class="prof-msg" id="profMsg"></p>
+          <div class="prof-actions">
+            <button class="btn btn-line" type="button" id="profCancel">취소</button>
+            <button class="btn" type="submit" id="profSave">저장</button>
+          </div>
+        </form>
+      </dialog>
 
       <div class="crumbs" id="crumbs"></div>
 
@@ -302,9 +318,10 @@
       for (const m of grantableMenus) {
         const l = document.createElement("label");
         const c = document.createElement("input");
-        c.type = "checkbox"; c.value = m.label;
+        const lab = m.parent ? `${m.parent} › ${m.label}` : m.label;
+        c.type = "checkbox"; c.value = lab;
         if (m.id === "seating") c.checked = true;
-        l.append(c, document.createTextNode(" " + m.label));
+        l.append(c, document.createTextNode(" " + lab));
         box.append(l);
       }
     }
@@ -350,8 +367,9 @@
       $("boot").hidden = true;
       $("login").hidden = true;
       $("shell").hidden = false;
-      const name = user.displayName || user.email.split("@")[0];
+      const name = profile.name || user.displayName || user.email.split("@")[0];
       $("userName").textContent = name;
+      shellUser = user; shellProfile = profile;
       const roleLabel = profile.role === "admin" ? "관리자" : "일반";
       $("userEmail").textContent = [user.email, [profile.dept, roleLabel].filter(Boolean).join(" · ")].join("\n");
       $("avatar").textContent = name.trim().charAt(0);
@@ -389,6 +407,34 @@
     $("btnBack").addEventListener("click", () => {
       if (history.length > 1) history.back();
       else location.hash = "#home";
+    });
+
+    // ── 내 이름·부서 수정 (본인 계정은 이름·부서만, 역할·메뉴는 규칙에서 잠금) ──
+    let shellUser = null, shellProfile = null;
+    $("btnProfile").addEventListener("click", () => {
+      $("userDrop").hidden = true;
+      $("profName").value = shellProfile?.name || "";
+      $("profDept").value = shellProfile?.dept || "";
+      $("profMsg").textContent = "";
+      $("profDlg").showModal();
+    });
+    $("profCancel").addEventListener("click", () => $("profDlg").close());
+    $("profForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = $("profName").value.trim(), dept = $("profDept").value.trim();
+      if (!name || !dept) { $("profMsg").textContent = "이름과 부서를 모두 입력해 주세요."; return; }
+      $("profSave").disabled = true;
+      try {
+        const { doc, updateDoc, serverTimestamp } = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js");
+        await updateDoc(doc(db, "qsa_admins", shellProfile.email), { name, dept, updatedAt: serverTimestamp(), updatedBy: shellProfile.email });
+        shellProfile.name = name; shellProfile.dept = dept;
+        $("profDlg").close();
+        showShell(shellUser, shellProfile);
+        toast("이름·부서를 저장했습니다.");
+      } catch (er) {
+        $("profMsg").textContent = `저장하지 못했습니다 (${er.code || er.message}). 보안 규칙이 게시됐는지 확인해 주세요.`;
+      }
+      $("profSave").disabled = false;
     });
 
     $("btnUser").addEventListener("click", (e) => {
