@@ -2,14 +2,17 @@
 //  · 입고 확인된 교재(textbook_items, 1줄 = 신청ID+반)마다 반 단위 배부 완료·배부 수량·메모를 기록
 //  · 권한: 관리자, 'textbook'(교재 입고 전체) 또는 'textbook-dist'(배부현황만, CM용)
 //    'textbook-dist' 는 교재를 읽고 배부 칸(배부완료·배부일·배부자·배부수량·배부메모)만 고칠 수 있음 (보안 규칙)
+//  · 학생별 배부: textbook_stocklog (out = 학생에게 나감, in = 재고 들어옴). 조회 + 배부 입력
 //  · 배부현황 안의 화면은 위쪽 탭으로 늘려 갑니다 (PAGES 에 추가)
 import {
-  collection, doc, onSnapshot, writeBatch, serverTimestamp,
+  collection, doc, onSnapshot, writeBatch, serverTimestamp, addDoc, deleteDoc,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const ITEMS = "textbook_items";
+const LOG = "textbook_stocklog";   // 입출고 기록 (type out = 학생 배부, in = 재고 입고). 원본 RTDB inv_textbook_stocklog 에서 옮겨옴
 const PAGES = [
   ["class", "반별 배부 체크"],
+  ["student", "학생별 배부"],
 ];
 
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -66,7 +69,56 @@ export async function mount(el, ctx) {
       </div>
     </section>
 
+    <section class="card" data-panel="student" hidden>
+      <div class="card-head"><h2>배부 입력</h2></div>
+      <div class="card-body">
+        <form class="td-form" data-sform>
+          <label class="td-f td-f-wide"><span>교재 (입고 확인된 교재에서 검색)</span>
+            <input class="input" data-s-book list="tdBooks" placeholder="교재명·반·강사·신청ID로 검색해서 고르기" autocomplete="off" required>
+            <datalist id="tdBooks"></datalist></label>
+          <label class="td-f"><span>학번 (여러 명이면 띄어쓰기·쉼표로)</span><input class="input" data-s-sid placeholder="6115 6116" required></label>
+          <label class="td-f td-f-s"><span>1인 수량</span><input class="input" type="number" min="1" value="1" data-s-qty required></label>
+          <label class="td-f"><span>구분</span><input class="input" data-s-kind value="정규시즌" placeholder="정규시즌"></label>
+          <button class="btn" type="submit" data-s-save><i data-lucide="send"></i>배부 기록</button>
+        </form>
+        <p class="muted td-picked" data-s-picked></p>
+      </div>
+    </section>
+
+    <section class="card" data-panel="student" hidden>
+      <div class="card-head"><h2>입출고 기록</h2><span class="muted" data-s-count></span></div>
+      <div class="card-body">
+        <div class="td-sum" data-s-sum></div>
+        <div class="filters" style="margin-top:var(--s3)">
+          <div class="seg">
+            <button type="button" data-s-type="out" class="on">학생 배부</button>
+            <button type="button" data-s-type="in">재고 입고</button>
+            <button type="button" data-s-type="all">전체</button>
+          </div>
+          <input type="date" class="input" data-s-from style="width:150px" aria-label="시작일">
+          <span class="muted">~</span>
+          <input type="date" class="input" data-s-to style="width:150px" aria-label="끝일">
+          <input class="input" data-s-q placeholder="학번·교재명·선생님·신청ID 검색" style="flex:1;min-width:220px">
+        </div>
+        <div class="table-wrap" style="margin-top:var(--s3);max-height:62vh;overflow:auto">
+          <table class="table"><thead><tr><th>일시</th><th>구분</th><th>학번</th><th class="left">교재명</th><th>반</th><th>선생님</th><th>학과</th><th>수량</th><th class="left">구분 · 메모</th><th>입력</th><th style="width:52px"></th></tr></thead>
+          <tbody data-s-rows></tbody></table>
+        </div>
+      </div>
+    </section>
+
     <style>
+      .td-form { display: flex; gap: var(--s3); align-items: flex-end; flex-wrap: wrap; }
+      .td-f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-3); min-width: 150px; }
+      .td-f-wide { flex: 1; min-width: 300px; }
+      .td-f-s { min-width: 80px; width: 90px; }
+      .td-picked { font-size: 13px; margin-top: var(--s2); }
+      .td-io { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(35,31,32,.06); }
+      .td-io.out { background: rgba(26,165,175,.12); color: var(--teal-ink); }
+      .td-io.in { background: rgba(255,184,0,.16); color: #9A5B00; }
+      .td-del { border: 0; background: transparent; color: var(--ink-3); cursor: pointer; padding: 4px; border-radius: 6px; }
+      .td-del:hover { color: var(--danger); background: rgba(220,38,38,.08); }
+      .td-del svg { width: 16px; height: 16px; }
       .td-stat { font-size: 13px; color: rgba(255,255,255,.85); font-weight: 600; }
       .td-tabs-body { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: var(--s3) var(--s5); }
       .td-msg { font-size: 13px; }
@@ -89,6 +141,7 @@ export async function mount(el, ctx) {
       .td-who { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
     </style>`;
 
+  window.lucide?.createIcons();
   const $ = (s) => el.querySelector(s);
   const msg = (t, err = false) => { const m = $("[data-msg]"); m.textContent = t; m.style.color = err ? "var(--danger)" : ""; };
 
@@ -97,6 +150,12 @@ export async function mount(el, ctx) {
     setTimeout(render, 0);   // 포커스 이동이 끝난 뒤 그림 (입력 중인 칸 보호)
   }, (e) => msg(`교재 목록을 읽지 못했습니다 (${e.code}). 권한이나 보안 규칙을 확인하세요.`, true));
   ctx.track(() => unsub());
+  let logs = [];
+  const unsubLog = onSnapshot(collection(db, LOG), (snap) => {
+    logs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (page === "student") renderStudent();
+  }, (e) => msg(`입출고 기록을 읽지 못했습니다 (${e.code}). 보안 규칙을 확인하세요.`, true));
+  ctx.track(() => unsubLog());
 
   // 배부 칸만 고침 (CM 권한은 규칙에서 이 칸들만 허용)
   async function patch(id, data) {
@@ -119,7 +178,96 @@ export async function mount(el, ctx) {
     const doneN = got.filter((b) => b.배부완료).length;
     $("[data-stat]").textContent = `배부 완료 ${doneN} / 입고 완료 ${got.length}`;
     if (page === "class") renderClass(got, doneN);
+    if (page === "student") { renderBooks(got); renderStudent(); }
   }
+
+  // ── 학생별 배부 (입출고 기록) ──
+  const myEmail = (ctx.profile?.email || ctx.user?.email || "").toLowerCase();
+  const fullTextbook = ctx.profile?.role === "admin" || (ctx.profile?.menus || []).includes("textbook");
+  let sType = "out";
+  let bookMap = new Map();   // 표시 문구 → 교재
+  const bookLabel = (b) => `${b.신청제목 || ""} | ${b.반이름 || b.반코드 || ""} | ${b.강사 || ""} | ${b.id}`;
+  function renderBooks(got) {
+    bookMap = new Map(got.map((b) => [bookLabel(b), b]));
+    el.querySelector("#tdBooks").innerHTML = [...bookMap.keys()].sort((a, b) => a.localeCompare(b, "ko")).map((k) => `<option value="${esc(k)}">`).join("");
+    pickedBook();
+  }
+  function pickedBook() {
+    const b = bookMap.get($("[data-s-book]").value);
+    if (!b) { $("[data-s-picked]").textContent = $("[data-s-book]").value ? "목록에서 교재를 골라주세요." : ""; return null; }
+    const out = logs.filter((l) => l.invId === b.id && l.type === "out").reduce((n, l) => n + (Number(l.수량) || 0), 0);
+    $("[data-s-picked]").textContent = `선택: ${b.신청제목} · ${b.반이름 || b.반코드} · ${b.강사} — 입고 ${inQty(b)}권, 지금까지 학생 배부 ${out}권`;
+    return b;
+  }
+  $("[data-s-book]").addEventListener("input", pickedBook);
+  $("[data-sform]").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const b = pickedBook(); if (!b) return;
+    const sids = [...new Set($("[data-s-sid]").value.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
+    const qty = Number($("[data-s-qty]").value) || 1;
+    if (!sids.length) return;
+    if (sids.length > 1 && !confirm(`${b.신청제목}\n학생 ${sids.length}명에게 ${qty}권씩 배부 기록을 남깁니다. 진행할까요?`)) return;
+    $("[data-s-save]").disabled = true;
+    try {
+      for (const sid of sids) {
+        await addDoc(collection(db, LOG), {
+          invId: b.id, ts: new Date().toISOString(), type: "out",
+          선생님: b.강사 || "", 수량: qty, 책제목: b.신청제목 || "", 학과: b.학과 || "",
+          학번: sid, 학생: $("[data-s-kind]").value.trim(),
+          입력자: myEmail, 입력자이름: whoAmI(), 출처: "qsa", 등록: serverTimestamp(),
+        });
+      }
+      msg(`${sids.length}명 배부 기록을 남겼습니다.`);
+      $("[data-s-sid]").value = ""; $("[data-s-sid]").focus();
+    } catch (er) { msg(`기록하지 못했습니다 (${er.code || er.message})`, true); }
+    $("[data-s-save]").disabled = false;
+  });
+  el.querySelectorAll("[data-s-type]").forEach((b) => b.addEventListener("click", () => {
+    sType = b.dataset.sType;
+    el.querySelectorAll("[data-s-type]").forEach((x) => x.classList.toggle("on", x === b));
+    renderStudent();
+  }));
+  ["[data-s-from]", "[data-s-to]"].forEach((s) => $(s).addEventListener("change", renderStudent));
+  $("[data-s-q]").addEventListener("input", renderStudent);
+  const tsDate = (ts) => { const d = new Date(ts); return isNaN(d) ? null : d; };
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  function renderStudent() {
+    const from = $("[data-s-from]").value, to = $("[data-s-to]").value, q = $("[data-s-q]").value.trim().toLowerCase();
+    const list = logs.filter((l) => {
+      if (sType !== "all" && l.type !== sType) return false;
+      const d = tsDate(l.ts);
+      if (from && (!d || ymd(d) < from)) return false;
+      if (to && (!d || ymd(d) > to)) return false;
+      if (q && ![l.학번, l.책제목, l.선생님, l.invId, l.학과, l.메모].some((v) => String(v || "").toLowerCase().includes(q))) return false;
+      return true;
+    }).sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
+    const outs = list.filter((l) => l.type === "out");
+    $("[data-s-sum]").innerHTML = `
+      <div><b>${list.length}</b><span>기록</span></div>
+      <div class="is-ok"><b>${new Set(outs.map((l) => l.학번).filter(Boolean)).size}</b><span>배부받은 학생 (명)</span></div>
+      <div><b>${outs.reduce((n, l) => n + (Number(l.수량) || 0), 0)}</b><span>학생 배부 수량 (권)</span></div>
+      <div class="is-todo"><b>${list.filter((l) => l.type === "in").reduce((n, l) => n + (Number(l.수량) || 0), 0)}</b><span>재고 입고 수량 (권)</span></div>`;
+    $("[data-s-count]").textContent = `${list.length}건`;
+    const fmtTs = (ts) => { const d = tsDate(ts); return d ? `${dotDate(d)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : esc(ts || ""); };
+    $("[data-s-rows]").innerHTML = list.length ? list.slice(0, 1500).map((l) => {
+      const canDel = fullTextbook || (l.입력자 && l.입력자 === myEmail);
+      return `<tr data-lid="${esc(l.id)}">
+        <td>${fmtTs(l.ts)}</td><td><span class="td-io ${l.type === "out" ? "out" : l.type === "in" ? "in" : ""}">${l.type === "out" ? "학생 배부" : l.type === "in" ? "재고 입고" : esc(l.type || "")}</span></td>
+        <td>${esc(l.학번 || "")}</td><td class="left">${esc(l.책제목 || "")}</td><td>${esc(String(l.invId || "").split("_").slice(1).join("_"))}</td>
+        <td>${esc(l.선생님 || "")}</td><td>${esc(l.학과 || "")}</td><td>${esc(l.수량 ?? "")}</td>
+        <td class="left">${esc([l.학생, l.메모].filter(Boolean).join(" · "))}</td>
+        <td class="td-who">${esc(l.입력자이름 || (l.출처 === "qsa" ? l.입력자 : "기존 기록"))}</td>
+        <td>${canDel ? `<button class="td-del" type="button" data-s-del title="기록 삭제"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg></button>` : ""}</td></tr>`;
+    }).join("") + (list.length > 1500 ? `<tr><td colspan="11" class="muted">앞의 1500건만 표시합니다. 날짜·검색으로 좁혀 주세요.</td></tr>` : "")
+      : `<tr><td colspan="11" class="muted" style="padding:var(--s6)">해당하는 기록이 없습니다</td></tr>`;
+  }
+  $("[data-s-rows]").addEventListener("click", async (e) => {
+    if (!e.target.closest("[data-s-del]")) return;
+    const l = logs.find((x) => x.id === e.target.closest("[data-lid]").dataset.lid); if (!l) return;
+    if (!confirm(`${l.학번 || ""} · ${l.책제목 || ""} · ${l.수량 ?? ""}권\n이 기록을 삭제할까요? 되돌릴 수 없습니다.`)) return;
+    try { await deleteDoc(doc(db, LOG, l.id)); msg("기록을 삭제했습니다."); }
+    catch (er) { msg(`삭제하지 못했습니다 (${er.code || er.message}). 본인이 남긴 기록만 지울 수 있습니다.`, true); }
+  });
 
   // ── 반별 배부 체크 ──
   el.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
