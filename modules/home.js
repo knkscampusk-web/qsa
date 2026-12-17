@@ -16,7 +16,7 @@ const STEPS = [
 
 export async function mount(el, ctx) {
   const { db, user } = ctx;
-  const name = user.displayName || user.email.split("@")[0];
+  const name = ctx.profile?.name || user.displayName || user.email.split("@")[0];
 
   el.innerHTML = `
     <header class="qsa-hero">
