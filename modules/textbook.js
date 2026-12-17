@@ -6,6 +6,7 @@
 import {
   collection, doc, onSnapshot, getDoc, getDocs, setDoc, writeBatch, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { watchItems, bumpItemsVersion } from "../core/tb-items.js";
 
 const ITEMS = "textbook_items";
 const MANUAL = "textbook_manual";
@@ -237,8 +238,9 @@ export async function mount(el, ctx) {
   const msg = (t, err = false) => { const m = $("[data-msg]"); m.textContent = t; m.style.color = err ? "var(--danger)" : ""; };
 
   // ── 데이터 구독 ──
-  const unsub1 = onSnapshot(collection(db, ITEMS), (snap) => {
-    all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  // 교재 목록: 저장본 + 바뀐 것만 받기 (core/tb-items.js — 하루 읽기 사용량 절약)
+  const unsub1 = watchItems(db, (items) => {
+    all = items;
     all.sort((a, b) => String(a.신청ID).localeCompare(String(b.신청ID)));
     buildDept();
     renderAll();
@@ -588,6 +590,7 @@ export async function mount(el, ctx) {
         await b.commit();
         $("[data-renew-msg]").textContent = `지우는 중… ${Math.min(i + 400, list.length)} / ${list.length}`;
       }
+      await bumpItemsVersion(db);   // 다른 화면들도 지운 교재를 목록에서 빼도록
       $("[data-renew-msg]").textContent = `완료: ${list.length}건을 지웠습니다. 백업 CSV가 다운로드 폴더에 저장됐습니다.`;
       $("[data-renew-wrap]").hidden = true; $("[data-renew-count]").textContent = "";
     } catch (e) {
@@ -657,6 +660,7 @@ export async function mount(el, ctx) {
         await b.commit();
         $("[data-up-msg]").textContent = `갱신 중… ${Math.min(i + 400, ops.length)} / ${ops.length}`;
       }
+      if (ops.some((o) => o[0] === "del")) await bumpItemsVersion(db);
       $("[data-up-msg]").textContent = `완료: ${ops.filter((o) => o[0] === "set").length}건 갱신, 옛 키 ${ops.filter((o) => o[0] === "del").length}건 정리${skipped ? `, 목록 리뉴로 지운 교재 ${skipped}건 건너뜀` : ""}.`;
     } catch (e) { $("[data-up-msg]").textContent = `갱신 중 오류 (${e.code || e.message}). 다시 실행하면 이어서 덮어씁니다.`; }
     $("[data-up-run]").disabled = false;
