@@ -3,17 +3,24 @@
 //  · 권한: 관리자, 'textbook'(교재 입고 전체) 또는 'textbook-dist'(배부현황만, CM용)
 //    'textbook-dist' 는 교재를 읽고 배부 칸(배부완료·배부일·배부자·배부수량·배부메모)만 고칠 수 있음 (보안 규칙)
 //  · 학생별 배부: textbook_stocklog (out = 학생에게 나감, in = 재고 들어옴). 조회 + 배부 입력
+//  · 주차별 현황: 선생님 × 주차(월~금) 표. 배부일(배부 완료) → 배부예정일(날짜만 옮김) → 강의예정일 순으로 주차를 정함
+//    교재(신청ID)를 누르면 배부일을 골라 '배부 완료'(그 교재의 입고된 반 전부) 또는 '날짜만 옮기기'
+//  · 선생님 부제·순서: textbook_meta/teacherOrder { 학과: [{ name, sub }] } (교재 입고 권한만 수정)
 //  · 배부현황 안의 화면은 위쪽 탭으로 늘려 갑니다 (PAGES 에 추가)
 import {
-  collection, doc, onSnapshot, writeBatch, serverTimestamp, addDoc, deleteDoc,
+  collection, doc, onSnapshot, writeBatch, serverTimestamp, addDoc, deleteDoc, setDoc,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const ITEMS = "textbook_items";
 const LOG = "textbook_stocklog";   // 입출고 기록 (type out = 학생 배부, in = 재고 입고). 원본 RTDB inv_textbook_stocklog 에서 옮겨옴
 const PAGES = [
-  ["class", "반별 배부 체크"],
+  ["class", "반별 배부"],
+  ["week", "주차별 현황"],
   ["student", "학생별 배부"],
+  ["teachers", "선생님 부제·순서", "full"],   // full: 교재 입고 전체 권한(또는 관리자)만
 ];
+const ORDER = ["textbook_meta", "teacherOrder"];
+const DEPT_ORDER = ["국어", "수학", "영어", "탐구", "사탐", "과탐", "논술"];
 
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const dotDate = (d) => `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`;
@@ -27,6 +34,23 @@ function parseDateStr(s) {
   return null;
 }
 const fmtDate = (v) => { if (!v) return ""; const d = parseDateStr(v); return d ? dotDate(d) : String(v).trim(); };
+const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const mondayOf = (d) => addDays(d, -((d.getDay() + 6) % 7));
+// 주차: 월요일 시작, 그 주 목요일이 속한 달의 n주차 (예: 11.30~12.4 → 12월 1주차)
+function weekInfo(d) {
+  const mon = mondayOf(d), thu = addDays(mon, 3), fri = addDays(mon, 4);
+  const n = Math.floor((thu.getDate() - 1) / 7) + 1;
+  return { key: ymdOf(mon), month: `${thu.getFullYear()}-${String(thu.getMonth() + 1).padStart(2, "0")}`,
+    label: `${thu.getMonth() + 1}월 ${n}주차`, range: `${mon.getMonth() + 1}.${mon.getDate()} ~ ${fri.getMonth() + 1}.${fri.getDate()}` };
+}
+function weeksOfMonth(ym) {
+  const [y, m] = ym.split("-").map(Number);
+  const out = []; let mon = mondayOf(new Date(y, m - 1, 1));
+  for (let i = 0; i < 7; i++, mon = addDays(mon, 7)) { const w = weekInfo(mon); if (w.month === ym) out.push(w); }
+  return out;
+}
+const deptRank = (d) => { const i = DEPT_ORDER.indexOf(d); return i < 0 ? 99 : i; };
 
 export async function mount(el, ctx) {
   const { db } = ctx;
@@ -36,13 +60,17 @@ export async function mount(el, ctx) {
   let distPending = false;
   const whoAmI = () => ctx.profile?.name || ctx.user?.displayName || (ctx.user?.email || "").split("@")[0] || "";
   const inQty = (b) => Number(b.실입고수량 ?? b.수량) || 0;
+  const myEmail = (ctx.profile?.email || ctx.user?.email || "").toLowerCase();
+  const fullTextbook = ctx.profile?.role === "admin" || (ctx.profile?.menus || []).includes("textbook");
+  const pages = PAGES.filter((p) => p[2] !== "full" || fullTextbook);
+  const todayDot = () => dotDate(new Date());
 
   el.innerHTML = `
     <section class="card">
       <div class="card-head dark"><h2>배부현황</h2><span class="td-stat" data-stat>불러오는 중…</span></div>
       <div class="card-body td-tabs-body">
         <div class="seg" role="tablist">
-          ${PAGES.map(([k, l], i) => `<button type="button" data-page="${k}" class="${i ? "" : "on"}">${l}</button>`).join("")}
+          ${pages.map(([k, l], i) => `<button type="button" data-page="${k}" class="${i ? "" : "on"}">${l}</button>`).join("")}
         </div>
         <span class="muted td-msg" data-msg></span>
       </div>
@@ -54,6 +82,7 @@ export async function mount(el, ctx) {
         <div class="filters" style="margin-top:var(--s3)">
           <div class="seg">
             <button type="button" data-mode="todo" class="on">미배부</button>
+            <button type="button" data-mode="today">오늘 배부</button>
             <button type="button" data-mode="done">배부 완료</button>
             <button type="button" data-mode="all">전체</button>
           </div>
@@ -63,11 +92,53 @@ export async function mount(el, ctx) {
         </div>
         <p class="muted" style="font-size:12px;margin-top:var(--s2)">입고 확인된 교재만 나옵니다. 반에 나눠준 뒤 체크하면 배부일과 체크한 사람이 자동으로 남습니다. 배부 수량은 비워 두면 입고 수량으로 기록됩니다.</p>
         <div class="table-wrap" style="margin-top:var(--s3);max-height:62vh;overflow:auto">
-          <table class="table td-table"><thead><tr><th style="width:56px">배부</th><th>반 이름</th><th class="left">교재명</th><th>강사</th><th>신청ID</th><th>입고일</th><th style="width:76px">입고 수량</th><th style="width:84px">배부 수량</th><th class="left" style="width:22%">메모</th><th>배부일 · 배부자</th></tr></thead>
+          <table class="table td-table"><thead><tr><th style="width:56px">배부</th><th>반 이름</th><th class="left">교재명</th><th>강사</th><th>신청ID</th><th>강의예정일</th><th>입고일</th><th style="width:76px">입고 수량</th><th style="width:84px">배부 수량</th><th class="left" style="width:22%">메모</th><th>배부일 · 배부자</th></tr></thead>
           <tbody data-rows></tbody></table>
         </div>
       </div>
     </section>
+
+    <section class="card" data-panel="week" hidden>
+      <div class="card-body">
+        <div class="filters">
+          <select class="select" data-w-month aria-label="월"></select>
+          <select class="select" data-w-dept aria-label="학과"><option value="">학과 전체</option></select>
+          <input class="input" data-w-q placeholder="교재명·강사·반 검색" style="flex:1;min-width:220px">
+          <button class="btn btn-line" type="button" data-w-csv><i data-lucide="file-down"></i>엑셀(CSV)</button>
+        </div>
+        <p class="td-legend">강의예정일 기준으로 주차에 놓이고, 교재를 누르면 배부 완료·날짜를 바꿀 수 있습니다.
+          <span class="w-done">진하게</span> 전 반 배부 · <span class="w-part">노랑</span> 일부 반 배부 · <span class="w-pre">회색</span> 입고 전 · <span class="w-moved">✎</span> 강의예정일과 다른 주에 배부(또는 날짜 옮김)</p>
+        <div class="table-wrap td-board-wrap"><table class="table td-board" data-w-table></table></div>
+      </div>
+    </section>
+
+    <section class="card" data-panel="teachers" hidden>
+      <div class="card-head"><h2>선생님 부제·순서 (주차별 현황)</h2></div>
+      <div class="card-body">
+        <p class="muted" style="font-size:13px;line-height:1.7">주차별 현황 표에 나오는 선생님 줄의 <b>부제</b>(예: Crux 문학)와 <b>순서</b>를 정합니다.<br>선생님 목록은 교재의 학과·강사로 자동으로 만들어지고, 입력하면 바로 저장됩니다.</p>
+        <div class="filters" style="margin-top:var(--s3)"><select class="select" data-t-dept aria-label="학과"></select><span class="muted" data-t-msg style="font-size:13px"></span></div>
+        <div class="td-tlist" data-t-list></div>
+      </div>
+    </section>
+
+    <dialog class="td-dlg" data-dlg>
+      <form method="dialog" data-dlg-form>
+        <h3 data-dlg-title></h3>
+        <p class="muted" data-dlg-sub></p>
+        <div class="td-dlg-grid">
+          <label class="td-f"><span>강의예정일 (자동 배정 기준)</span><input class="input" data-dlg-lec readonly></label>
+          <label class="td-f"><span data-dlg-dlabel>배부일</span><input class="input" type="date" data-dlg-date required></label>
+        </div>
+        <p class="td-dlg-week" data-dlg-week></p>
+        <p class="muted" data-dlg-state></p>
+        <div class="td-dlg-act">
+          <button class="btn btn-line" type="button" data-dlg-cancel>취소</button>
+          <button class="btn btn-line" type="button" data-dlg-undo hidden>배부 취소</button>
+          <button class="btn btn-line" type="button" data-dlg-move>날짜만 옮기기</button>
+          <button class="btn" type="button" data-dlg-done>배부 완료</button>
+        </div>
+      </form>
+    </dialog>
 
     <section class="card" data-panel="student" hidden>
       <div class="card-head"><h2>배부 입력</h2></div>
@@ -108,6 +179,31 @@ export async function mount(el, ctx) {
     </section>
 
     <style>
+      .td-legend { font-size: 12px; color: var(--ink-3); margin-top: var(--s2); }
+      .td-legend span { font-weight: 700; }
+      .td-board-wrap { margin-top: var(--s3); max-height: 66vh; overflow: auto; }
+      .td-board th, .td-board td { vertical-align: top; text-align: left; }
+      .td-board th small { display: block; font-weight: 500; opacity: .8; }
+      .td-board td.td-dept { background: rgba(26,165,175,.08); font-weight: 700; color: var(--teal-ink); }
+      .td-board td.td-tname { white-space: nowrap; font-weight: 700; color: var(--ink); width: 150px; }
+      .td-board td.td-tname small { display: block; font-weight: 600; color: #C2410C; font-size: 11px; }
+      .td-wi { display: block; text-align: left; border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--ink); padding: 3px 6px; margin: 1px -6px; border-radius: 6px; cursor: pointer; }
+      .td-wi:hover { background: rgba(26,165,175,.1); }
+      .td-wi.w-done, .w-done { color: var(--teal-ink); font-weight: 700; }
+      .td-wi.w-part { background: rgba(255,184,0,.18); }
+      .w-part { color: #9A5B00; }
+      .td-wi.w-pre, .w-pre { color: var(--ink-3); }
+      .w-moved, .td-wi .mv { color: #C2410C; font-size: 11px; }
+      .td-dlg { border: 0; border-radius: 16px; padding: var(--s5); width: min(520px, 92vw); box-shadow: 0 20px 60px rgba(35,31,32,.25); }
+      .td-dlg::backdrop { background: rgba(35,31,32,.35); }
+      .td-dlg h3 { margin: 0; font-size: 18px; }
+      .td-dlg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); margin-top: var(--s4); }
+      .td-dlg-week { font-size: 13px; font-weight: 700; color: var(--teal-ink); margin-top: var(--s3); }
+      .td-dlg-act { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s4); flex-wrap: wrap; }
+      .td-tlist { margin-top: var(--s3); }
+      .td-trow { display: grid; grid-template-columns: 36px 150px 1fr 40px 40px; gap: var(--s2); align-items: center; padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+      .td-trow b { color: var(--ink-3); text-align: center; }
+      .td-trow .btn { padding: 6px; min-width: 0; justify-content: center; }
       .td-form { display: flex; gap: var(--s3); align-items: flex-end; flex-wrap: wrap; }
       .td-f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-3); min-width: 150px; }
       .td-f-wide { flex: 1; min-width: 300px; }
@@ -179,11 +275,190 @@ export async function mount(el, ctx) {
     $("[data-stat]").textContent = `배부 완료 ${doneN} / 입고 완료 ${got.length}`;
     if (page === "class") renderClass(got, doneN);
     if (page === "student") { renderBooks(got); renderStudent(); }
+    if (page === "week") renderWeek();
+    if (page === "teachers") renderTeachers();
   }
 
+  // ── 선생님 부제·순서 (textbook_meta/teacherOrder) ──
+  let order = {};   // { 학과: [{ name, sub }] }
+  const unsubOrder = onSnapshot(doc(db, ...ORDER), (d) => {
+    order = (d.exists() && d.data()) || {};
+    if (page === "week") renderWeek();
+    if (page === "teachers" && !$("[data-t-list]").contains(document.activeElement)) renderTeachers();
+  }, () => {});
+  ctx.track(() => unsubOrder());
+  const deptsOf = () => [...new Set(all.map((b) => b.학과).filter(Boolean))].sort((a, b) => deptRank(a) - deptRank(b) || a.localeCompare(b, "ko"));
+  // 학과의 선생님 순서: 저장된 순서 → 새로 생긴 선생님은 이름순으로 뒤에
+  function teachersOf(dept) {
+    const names = [...new Set(all.filter((b) => b.학과 === dept && b.강사).map((b) => b.강사))];
+    const saved = (order[dept] || []).filter((t) => names.includes(t.name));
+    const rest = names.filter((n) => !saved.some((t) => t.name === n)).sort((a, b) => a.localeCompare(b, "ko")).map((name) => ({ name, sub: "" }));
+    return [...saved, ...rest];
+  }
+  async function saveOrder(dept, list) {
+    try {
+      await setDoc(doc(db, ...ORDER), { [dept]: list.map(({ name, sub }) => ({ name, sub: sub || "" })), 수정: serverTimestamp() }, { merge: true });
+      $("[data-t-msg]").textContent = "저장했습니다.";
+    } catch (e) { $("[data-t-msg]").textContent = `저장하지 못했습니다 (${e.code || e.message})`; }
+  }
+  function renderTeachers() {
+    const sel = $("[data-t-dept]"), cur = sel.value, depts = deptsOf();
+    sel.innerHTML = depts.map((d) => `<option>${esc(d)}</option>`).join("");
+    sel.value = depts.includes(cur) ? cur : depts[0] || "";
+    const list = teachersOf(sel.value);
+    $("[data-t-list]").innerHTML = list.length ? list.map((t, i) => `<div class="td-trow" data-ti="${i}">
+      <b>${i + 1}</b><span>${esc(t.name)}T</span>
+      <input class="input" data-t-sub value="${esc(t.sub || "")}" placeholder="부제 (예: Crux 문학)">
+      <button class="btn btn-line" type="button" data-t-up ${i ? "" : "disabled"} title="위로">▲</button>
+      <button class="btn btn-line" type="button" data-t-down ${i < list.length - 1 ? "" : "disabled"} title="아래로">▼</button></div>`).join("")
+      : `<p class="muted">이 학과에 선생님이 없습니다.</p>`;
+  }
+  $("[data-t-dept]").addEventListener("change", () => { $("[data-t-msg]").textContent = ""; renderTeachers(); });
+  $("[data-t-list]").addEventListener("click", (e) => {
+    const up = e.target.closest("[data-t-up]"), down = e.target.closest("[data-t-down]"); if (!up && !down) return;
+    const dept = $("[data-t-dept]").value, list = teachersOf(dept), i = Number(e.target.closest("[data-ti]").dataset.ti), j = up ? i - 1 : i + 1;
+    if (j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    order[dept] = list; renderTeachers(); saveOrder(dept, list);
+  });
+  $("[data-t-list]").addEventListener("change", (e) => {
+    if (!e.target.matches("[data-t-sub]")) return;
+    const dept = $("[data-t-dept]").value, list = teachersOf(dept), i = Number(e.target.closest("[data-ti]").dataset.ti);
+    list[i].sub = e.target.value.trim(); order[dept] = list; saveOrder(dept, list);
+  });
+
+  // ── 주차별 현황 ──
+  // 놓일 날짜: 배부 완료면 배부일, 아니면 배부예정일(날짜만 옮김), 없으면 강의예정일
+  const placeDate = (b) => (b.배부완료 && parseDateStr(b.배부일)) || parseDateStr(b.배부예정일) || parseDateStr(b.강의예정일);
+  let weekCols = [], weekRows = [];   // CSV 용
+  function weekGroups() {
+    // 교재(신청ID) × 놓인 주 단위로 묶음
+    const g = new Map();
+    for (const b of all) {
+      const d = placeDate(b); if (!d || !b.강사) continue;
+      const w = weekInfo(d), k = `${b.신청ID}|${w.key}`;
+      if (!g.has(k)) g.set(k, { sid: b.신청ID, title: b.신청제목 || "", 강사: b.강사, 학과: b.학과 || "", week: w, date: d, items: [] });
+      const x = g.get(k); x.items.push(b); if (d < x.date) x.date = d;
+    }
+    for (const x of g.values()) {
+      const got = x.items.filter((b) => b.입고확인), done = got.filter((b) => b.배부완료);
+      x.state = !got.length ? "pre" : done.length === x.items.length ? "done" : done.length ? "part" : "todo";
+      const lec = x.items.map((b) => parseDateStr(b.강의예정일)).find(Boolean);
+      x.moved = !!lec && weekInfo(lec).key !== x.week.key;
+      x.반 = x.items.map((b) => b.반이름 || b.반코드).filter(Boolean);
+    }
+    return [...g.values()];
+  }
+  function renderWeek() {
+    const groups = weekGroups();
+    const months = [...new Set(groups.map((x) => x.week.month))].sort().reverse();
+    const nowM = weekInfo(new Date()).month;
+    if (!months.includes(nowM)) months.unshift(nowM);
+    const msel = $("[data-w-month]"), curM = msel.value || nowM;
+    msel.innerHTML = months.sort().reverse().map((m) => `<option value="${m}">${m.slice(0, 4)}년 ${Number(m.slice(5))}월</option>`).join("");
+    msel.value = months.includes(curM) ? curM : nowM;
+    const dsel = $("[data-w-dept]"), curD = dsel.value;
+    dsel.innerHTML = `<option value="">학과 전체</option>` + deptsOf().map((d) => `<option>${esc(d)}</option>`).join("");
+    dsel.value = curD;
+    const ym = msel.value, dept = dsel.value, q = $("[data-w-q]").value.trim().toLowerCase();
+    weekCols = weeksOfMonth(ym);
+    const inMonth = groups.filter((x) => x.week.month === ym && (!dept || x.학과 === dept)
+      && (!q || [x.title, x.강사, ...x.반].some((v) => String(v || "").toLowerCase().includes(q))));
+    let html = `<thead><tr><th>선생님</th>${weekCols.map((w) => `<th>${w.label}<small>(${w.range})</small></th>`).join("")}</tr></thead><tbody>`;
+    weekRows = [];
+    const depts = [...new Set(inMonth.map((x) => x.학과))].sort((a, b) => deptRank(a) - deptRank(b) || a.localeCompare(b, "ko"));
+    for (const d of depts) {
+      html += `<tr><td class="td-dept" colspan="${weekCols.length + 1}">${esc(d || "학과 없음")}</td></tr>`;
+      const tOrder = teachersOf(d);
+      const names = [...new Set(inMonth.filter((x) => x.학과 === d).map((x) => x.강사))]
+        .sort((a, b) => { const ia = tOrder.findIndex((t) => t.name === a), ib = tOrder.findIndex((t) => t.name === b); return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib); });
+      for (const n of names) {
+        const sub = tOrder.find((t) => t.name === n)?.sub || "";
+        const cells = weekCols.map((w) => inMonth.filter((x) => x.학과 === d && x.강사 === n && x.week.key === w.key).sort((a, b) => a.date - b.date));
+        weekRows.push([d, `${n}T${sub ? ` (${sub})` : ""}`, ...cells.map((c) => c.map((x) => x.title).join(" / "))]);
+        html += `<tr><td class="td-tname">${esc(n)}T${sub ? `<small>(${esc(sub)})</small>` : ""}</td>${cells.map((c) => `<td>${c.map((x) =>
+          `<button type="button" class="td-wi w-${x.state}" data-g="${esc(x.sid)}|${x.week.key}" title="${esc(x.반.join(", "))}">${esc(x.title)}${x.moved ? ` <span class="mv">✎</span>` : ""}</button>`).join("")}</td>`).join("")}</tr>`;
+      }
+    }
+    if (!depts.length) html += `<tr><td colspan="${weekCols.length + 1}" class="muted" style="padding:var(--s6);text-align:center">이 달에 놓인 교재가 없습니다</td></tr>`;
+    $("[data-w-table]").innerHTML = html + "</tbody>";
+  }
+  ["[data-w-month]", "[data-w-dept]"].forEach((x) => $(x).addEventListener("change", renderWeek));
+  $("[data-w-q]").addEventListener("input", renderWeek);
+  $("[data-w-csv]").addEventListener("click", () => {
+    const cell = (v) => { const t = String(v ?? ""); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const head = ["학과", "선생님", ...weekCols.map((w) => `${w.label} (${w.range})`)];
+    const csv = "\uFEFF" + [head, ...weekRows].map((r) => r.map(cell).join(",")).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `교재배부_주차별현황_${$("[data-w-month]").value}.csv`;
+    document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  });
+
+  // 교재를 누르면: 배부일 고르고 배부 완료 / 날짜만 옮기기 / 배부 취소
+  let dlgGroup = null;
+  const dlg = $("[data-dlg]");
+  $("[data-w-table]").addEventListener("click", (e) => {
+    const bt = e.target.closest("[data-g]"); if (!bt) return;
+    dlgGroup = weekGroups().find((x) => `${x.sid}|${x.week.key}` === bt.dataset.g); if (!dlgGroup) return;
+    const x = dlgGroup, got = x.items.filter((b) => b.입고확인), done = got.filter((b) => b.배부완료), todo = got.filter((b) => !b.배부완료);
+    const pre = x.items.length - got.length;
+    $("[data-dlg-title]").textContent = x.title;
+    $("[data-dlg-sub]").textContent = `${x.강사}T · ${x.학과} · 신청ID ${x.sid} · ${x.반.join(", ")}`;
+    $("[data-dlg-lec]").value = fmtDate(x.items.map((b) => b.강의예정일).find(Boolean)) || "-";
+    const allDone = x.state === "done";
+    $("[data-dlg-dlabel]").textContent = allDone ? "배부일" : "배부일 (또는 옮길 날짜)";
+    $("[data-dlg-date]").value = ymdOf(allDone ? (parseDateStr(done[0]?.배부일) || new Date()) : new Date());
+    $("[data-dlg-state]").textContent = (allDone ? `배부 완료 (${done.length}개 반 · ${[...new Set(done.map((b) => fmtDate(b.배부일)))].join(", ")})`
+      : `아직 배부 전 ${todo.length}개 반${done.length ? ` · 배부 완료 ${done.length}개 반` : ""}`) + (pre ? ` · 입고 전 ${pre}개 반 (입고 확인 후 배부 가능)` : "");
+    $("[data-dlg-done]").textContent = allDone ? "배부일 저장" : `배부 완료${todo.length > 1 ? ` (${todo.length}개 반)` : ""}`;
+    $("[data-dlg-done]").disabled = !allDone && !todo.length;
+    $("[data-dlg-move]").hidden = allDone;
+    $("[data-dlg-undo]").hidden = !done.length;
+    showDlgWeek();
+    dlg.showModal();
+  });
+  function showDlgWeek() {
+    const d = parseDateStr($("[data-dlg-date]").value);
+    $("[data-dlg-week]").textContent = d ? `→ ${weekInfo(d).label} (${weekInfo(d).range}) 칸에 표시됩니다` : "";
+  }
+  $("[data-dlg-date]").addEventListener("input", showDlgWeek);
+  $("[data-dlg-cancel]").addEventListener("click", () => dlg.close());
+  async function patchMany(list, data) {
+    try {
+      for (let i = 0; i < list.length; i += 400) {
+        const b = writeBatch(db);
+        list.slice(i, i + 400).forEach((x) => b.set(doc(db, ITEMS, x.id), { ...(typeof data === "function" ? data(x) : data), 수정: serverTimestamp() }, { merge: true }));
+        await b.commit();
+      }
+      return true;
+    } catch (e) { msg(`저장하지 못했습니다 (${e.code || e.message})`, true); return false; }
+  }
+  $("[data-dlg-done]").addEventListener("click", async () => {
+    const d = parseDateStr($("[data-dlg-date]").value); if (!d || !dlgGroup) return;
+    const got = dlgGroup.items.filter((b) => b.입고확인);
+    if (dlgGroup.state === "done") {
+      if (await patchMany(got, { 배부일: dotDate(d) })) { msg("배부일을 바꿨습니다."); dlg.close(); }
+      return;
+    }
+    const todo = got.filter((b) => !b.배부완료);
+    if (await patchMany(todo, (b) => ({ 배부완료: true, 배부일: dotDate(d), 배부자: whoAmI(), 배부수량: b.배부수량 ?? inQty(b), 배부예정일: "" }))) {
+      msg(`${dlgGroup.title} · ${todo.length}개 반 배부 완료`); dlg.close();
+    }
+  });
+  $("[data-dlg-move]").addEventListener("click", async () => {
+    const d = parseDateStr($("[data-dlg-date]").value); if (!d || !dlgGroup) return;
+    const todo = dlgGroup.items.filter((b) => !b.배부완료);
+    if (await patchMany(todo, { 배부예정일: dotDate(d) })) { msg(`${dlgGroup.title} → ${weekInfo(d).label}로 옮겼습니다.`); dlg.close(); }
+  });
+  $("[data-dlg-undo]").addEventListener("click", async () => {
+    if (!dlgGroup) return;
+    const done = dlgGroup.items.filter((b) => b.배부완료);
+    if (!confirm(`${dlgGroup.title}\n${done.length}개 반의 배부 완료를 취소할까요?`)) return;
+    if (await patchMany(done, { 배부완료: false, 배부일: "", 배부자: "" })) { msg("배부 완료를 취소했습니다."); dlg.close(); }
+  });
+
   // ── 학생별 배부 (입출고 기록) ──
-  const myEmail = (ctx.profile?.email || ctx.user?.email || "").toLowerCase();
-  const fullTextbook = ctx.profile?.role === "admin" || (ctx.profile?.menus || []).includes("textbook");
   let sType = "out";
   let bookMap = new Map();   // 표시 문구 → 교재
   const bookLabel = (b) => `${b.신청제목 || ""} | ${b.반이름 || b.반코드 || ""} | ${b.강사 || ""} | ${b.id}`;
@@ -293,6 +568,7 @@ export async function mount(el, ctx) {
     const list = got.filter((b) => {
       if (distMode === "todo" && b.배부완료) return false;
       if (distMode === "done" && !b.배부완료) return false;
+      if (distMode === "today" && !(b.배부완료 && fmtDate(b.배부일) === todayDot())) return false;
       if (dept && b.학과 !== dept) return false;
       if (q && ![b.반이름, b.신청제목, b.강사, b.신청ID, b.반코드].some((v) => String(v || "").toLowerCase().includes(q))) return false;
       return true;
@@ -302,12 +578,12 @@ export async function mount(el, ctx) {
     $("[data-rows]").innerHTML = list.length ? list.slice(0, 1500).map((b) => `<tr class="${b.배부완료 ? "is-done" : ""}" data-did="${esc(b.id)}">
       <td><button class="td-chk" type="button" data-toggle title="${b.배부완료 ? "배부 완료 취소" : "배부 완료"}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></button></td>
       <td>${esc(b.반이름 || b.반코드 || "")}</td><td class="left">${esc(b.신청제목 || "")}</td><td>${esc(b.강사 || "")}</td><td>${esc(b.신청ID)}</td>
-      <td>${esc(fmtDate(b.입고확인일))}</td><td>${inQty(b)}</td>
+      <td>${esc(fmtDate(b.강의예정일))}</td><td>${esc(fmtDate(b.입고확인일))}</td><td>${inQty(b)}</td>
       <td><input type="number" min="0" data-qty value="${b.배부수량 ?? ""}" placeholder="${inQty(b)}"></td>
       <td class="left"><input data-memo value="${esc(b.배부메모 || "")}" placeholder="결석자 미배부 등"></td>
       <td class="td-who">${b.배부완료 ? `${esc(fmtDate(b.배부일))} · ${esc(b.배부자 || "")}` : ""}</td></tr>`).join("")
-      + (list.length > 1500 ? `<tr><td colspan="10" class="muted">앞의 1500건만 표시합니다. 검색으로 좁혀 주세요.</td></tr>` : "")
-      : `<tr><td colspan="10" class="muted" style="padding:var(--s6)">${distMode === "todo" ? "배부 안 된 교재가 없습니다" : "해당하는 교재가 없습니다"}</td></tr>`;
+      + (list.length > 1500 ? `<tr><td colspan="11" class="muted">앞의 1500건만 표시합니다. 검색으로 좁혀 주세요.</td></tr>` : "")
+      : `<tr><td colspan="11" class="muted" style="padding:var(--s6)">${distMode === "todo" ? "배부 안 된 교재가 없습니다" : "해당하는 교재가 없습니다"}</td></tr>`;
   }
   $("[data-rows]").addEventListener("click", (e) => {
     if (!e.target.closest("[data-toggle]")) return;
