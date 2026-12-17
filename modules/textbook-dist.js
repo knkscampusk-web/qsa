@@ -159,7 +159,7 @@ export async function mount(el, ctx) {
           <button type="button" data-sub="stock">재고 관리</button>
           <button type="button" data-sub="log">입출고 기록</button>
         </div>
-        <span class="muted td-helper" data-helper>DSA 도우미 확인 중…</span>
+        <span class="muted td-helper" data-helper role="button" tabindex="0" title="눌러서 다시 확인" style="cursor:pointer">DSA 도우미 확인 중…</span>
         <span style="flex:1"></span>
         <span class="muted" style="font-size:13px" data-today-out></span>
       </div>
@@ -659,9 +659,13 @@ export async function mount(el, ctx) {
       const d = await r.json();
       helperOk = !!d.ready;
       h.textContent = helperOk ? "DSA 도우미 연결됨" : `DSA 도우미 준비 안 됨${d.err ? ` (${d.err})` : ""}`;
-    } catch (e) { helperOk = false; h.textContent = "DSA 도우미 꺼짐 — 바코드 PC에서 '실행.bat'을 켜 주세요 (선생님 직접 고르기는 가능)"; }
+    } catch (e) { helperOk = false; h.textContent = "DSA 도우미 연결 안 됨 — 바코드 PC에서 도우미 검은 창에 '[준비 완료]'가 떴는지 확인하세요 (눌러서 다시 확인 · 선생님 직접 고르기는 가능)"; }
     h.className = `muted td-helper ${helperOk ? "on" : "off"}`;
   }
+  $("[data-helper]").addEventListener("click", () => { $("[data-helper]").textContent = "DSA 도우미 확인 중…"; checkHelper(); });
+  // 학생별 배부 화면에 있는 동안 도우미가 늦게 켜져도 알아채도록 15초마다 확인
+  const helperTimer = setInterval(() => { if (page === "student" && !helperOk && document.visibilityState === "visible") checkHelper(); }, 15000);
+  ctx.track(() => clearInterval(helperTimer));
   $("[data-scan]").addEventListener("keydown", async (e) => {
     if (e.key !== "Enter") return;
     const v = e.target.value.trim(); if (!v) return;
