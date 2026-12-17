@@ -14,7 +14,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export async function mount(el, ctx) {
   const { db, profile } = ctx;
   const me = profile.email;
-  const menuOpts = grantableMenus.map((m) => ({ key: permOf(m), label: m.label, ready: m.ready }))
+  const menuOpts = grantableMenus.map((m) => ({ key: permOf(m), label: m.parent ? `${m.parent} › ${m.label}` : m.label, ready: m.ready }))
     .filter((m, i, arr) => arr.findIndex((x) => x.key === m.key) === i);
   const labelOf = (key) => menuOpts.find((m) => m.key === key)?.label || key;
   let accounts = [];
@@ -63,7 +63,7 @@ export async function mount(el, ctx) {
             <tbody data-rows><tr><td colspan="6" class="muted">불러오는 중…</td></tr></tbody>
           </table>
         </div>
-        <p class="muted" style="margin-top:var(--s3);font-size:13px">본인 계정은 여기서 바꿀 수 없습니다. 퇴사·부서 이동 시에는 해당 계정을 삭제하면 바로 접근이 막힙니다.</p>
+        <p class="muted" style="margin-top:var(--s3);font-size:13px">본인 이름·부서는 오른쪽 위 내 이름 메뉴의 '내 이름·부서 수정'에서 바꿉니다 (역할·메뉴는 다른 관리자가). 퇴사·부서 이동 시에는 해당 계정을 삭제하면 바로 접근이 막힙니다.</p>
       </div>
     </section>
 
@@ -203,7 +203,7 @@ export async function mount(el, ctx) {
     const menus = role === "admin" ? [] : [...checks.querySelectorAll("input:checked")].map((c) => c.value);
 
     if (!EMAIL_RE.test(email)) return msg("이메일 형식을 확인해 주세요.", true);
-    if (email === me) return msg("본인 계정은 여기서 바꿀 수 없습니다.", true);
+    if (email === me) return msg("본인 이름·부서는 오른쪽 위 내 이름 메뉴에서 바꿀 수 있습니다. 역할·메뉴는 다른 관리자가 바꿔야 합니다.", true);
     if (!name) return msg("이름(또는 대표 계정명)을 입력해 주세요.", true);
     if (!dept) return msg("부서를 입력해 주세요.", true);
     if (!editing && accounts.some((a) => a.id === email)) return msg("이미 등록된 이메일입니다. 목록에서 수정을 눌러주세요.", true);
