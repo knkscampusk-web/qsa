@@ -3,8 +3,8 @@
 //  · 권한: 관리자, 'textbook'(교재 입고 전체) 또는 'textbook-dist'(배부현황만, CM용)
 //    'textbook-dist' 는 교재를 읽고 배부 칸(배부완료·배부일·배부자·배부수량·배부메모)만 고칠 수 있음 (보안 규칙)
 //  · 학생별 배부: textbook_stocklog (out = 학생에게 나감, in = 재고 들어옴)
-//      - 지급: 학번 스캔 → 바코드 PC의 'DSA 조회 도우미'(127.0.0.1:5000)가 오늘 바뀐 수업 선생님을 알려줌
-//              → 선생님 교재(사용기한 임박순, 재고 = 입고합 − 지급합) → 지급 −1. 도우미가 꺼져 있으면 선생님 직접 선택
+//      - 지급: 학번 스캔 → 오늘 과목 변경 기록(subject_changes, 바코드 PC 수집기가 1분마다 DSA '금일 수정 이력'에서 올림)
+//              → 바뀐 수업 선생님 교재(사용기한 임박순, 재고 = 입고합 − 지급합) → 지급 −1. 선생님 직접 선택도 가능
 //      - 재고 관리: +입고, 재고조사 엑셀 양식 내려받기/올리기(현재고를 엑셀 값으로 보정)
 //      - 입출고 기록: 조회·검색·취소(삭제)
 //  · 주차별 현황: 선생님 × 주차(월~금) 표. 배부일(배부 완료) → 배부예정일(날짜만 옮김) → 강의예정일 순으로 주차를 정함
@@ -12,8 +12,9 @@
 //  · 선생님 부제: textbook_meta/teacherOrder { 학과: [{ name, sub }] } (교재 입고 권한만 수정). 선생님 순서는 항상 가나다순
 //  · 배부현황 안의 화면은 위쪽 탭으로 늘려 갑니다 (PAGES 에 추가)
 import {
-  collection, doc, onSnapshot, writeBatch, serverTimestamp, addDoc, deleteDoc, setDoc,
+  collection, doc, onSnapshot, writeBatch, serverTimestamp, addDoc, deleteDoc, setDoc, query, where,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { ACCESS_REQUEST_URL } from "../core/config.js";
 
 const ITEMS = "textbook_items";
 const LOG = "textbook_stocklog";   // 입출고 기록 (type out = 학생 배부, in = 재고 입고). 원본 RTDB inv_textbook_stocklog 에서 옮겨옴
@@ -24,7 +25,8 @@ const PAGES = [
   ["teachers", "선생님 부제", "full"],   // full: 교재 입고 전체 권한(또는 관리자)만
 ];
 const ORDER = ["textbook_meta", "teacherOrder"];
-const HELPER_URL = "http://127.0.0.1:5000";   // 바코드 PC의 DSA 조회 도우미
+const CHANGES = "subject_changes";                       // 바코드 PC 수집기가 올리는 과목 변경 기록 (오늘 것만 읽음)
+const CHANGES_META = ["subject_changes_meta", "status"];   // 수집기 마지막 실행 시각·오류
 const XLSX_URL = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
 function loadScript(globalName, src) {
   if (window[globalName]) return Promise.resolve();
@@ -159,7 +161,7 @@ export async function mount(el, ctx) {
           <button type="button" data-sub="stock">재고 관리</button>
           <button type="button" data-sub="log">입출고 기록</button>
         </div>
-        <span class="muted td-helper" data-helper role="button" tabindex="0" title="눌러서 다시 확인" style="cursor:pointer">DSA 도우미 확인 중…</span>
+        <span class="muted td-helper" data-helper>과목 변경 수집 상태 확인 중…</span>
         <span style="flex:1"></span>
         <span class="muted" style="font-size:13px" data-today-out></span>
       </div>
@@ -171,7 +173,7 @@ export async function mount(el, ctx) {
         <input class="input td-scan" data-scan placeholder="학번 바코드 스캔 또는 입력 후 Enter" autocomplete="off">
         <p class="muted td-scan-stat" data-scan-stat></p>
         <div class="filters" style="margin-top:var(--s2)">
-          <span class="muted" style="font-size:13px">도우미가 꺼져 있거나 바뀐 수업이 없으면 선생님을 직접 고르세요</span>
+          <span class="muted" style="font-size:13px">바뀐 수업이 안 보이거나 다른 교재가 필요하면 선생님을 직접 고르세요</span>
           <select class="select" data-pick-t aria-label="선생님 직접 고르기"><option value="">선생님 직접 고르기</option></select>
         </div>
         <div class="td-tcards" data-tcards></div>
@@ -650,42 +652,74 @@ export async function mount(el, ctx) {
   }
   const dueKey = (v) => { const dl = daysLeft(v); return dl === null ? [1, 0] : dl >= 0 ? [0, dl] : [2, -dl]; };   // 유효(임박순) → 기한없음 → 만료
 
-  // ── 지급: 학번 스캔 → DSA 도우미 → 선생님 카드 → 교재 지급 ──
-  let helperOk = false, curStudent = { 학번: "", 이름: "" }, cardTeachers = [], openCards = new Set();
-  async function checkHelper() {
-    const h = $("[data-helper]");
-    try {
-      const r = await fetch(`${HELPER_URL}/health`, { cache: "no-store" });
-      const d = await r.json();
-      helperOk = !!d.ready;
-      h.textContent = helperOk ? "DSA 도우미 연결됨" : `DSA 도우미 준비 안 됨${d.err ? ` (${d.err})` : ""}`;
-    } catch (e) { helperOk = false; h.textContent = "DSA 도우미 연결 안 됨 — 바코드 PC에서 도우미 검은 창에 '[준비 완료]'가 떴는지 확인하세요 (눌러서 다시 확인 · 선생님 직접 고르기는 가능)"; }
-    h.className = `muted td-helper ${helperOk ? "on" : "off"}`;
+  // ── 지급: 학번 스캔 → (바코드 PC 수집기가 올린) 오늘 과목 변경 기록 → 선생님 카드 → 교재 지급 ──
+  //   과목 변경 기록: subject_changes (1분마다 DSA '금일 수정 이력'을 읽어 올림) · 이름·반: 정규 마스터(너구리굴 nameRoster)
+  let curStudent = { 학번: "", 이름: "" }, cardTeachers = [], openCards = new Set();
+  let changes = [], syncMeta = null, roster = null, rosterLoading = false;
+  const todayStr = () => ymdOf(new Date());
+  let chDay = todayStr(), unsubCh = null;
+  function listenChanges() {
+    if (unsubCh) unsubCh();
+    chDay = todayStr();
+    unsubCh = onSnapshot(query(collection(db, CHANGES), where("날짜", "==", chDay)), (snap) => {
+      changes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      renderSyncState();
+    }, (e) => { $("[data-helper]").textContent = `과목 변경 기록을 읽지 못했습니다 (${e.code}) — 보안 규칙을 확인하세요`; $("[data-helper]").className = "muted td-helper off"; });
   }
-  $("[data-helper]").addEventListener("click", () => { $("[data-helper]").textContent = "DSA 도우미 확인 중…"; checkHelper(); });
-  // 학생별 배부 화면에 있는 동안 도우미가 늦게 켜져도 알아채도록 15초마다 확인
-  const helperTimer = setInterval(() => { if (page === "student" && !helperOk && document.visibilityState === "visible") checkHelper(); }, 15000);
-  ctx.track(() => clearInterval(helperTimer));
+  listenChanges();
+  ctx.track(() => unsubCh && unsubCh());
+  const unsubMeta = onSnapshot(doc(db, ...CHANGES_META), (d) => { syncMeta = d.exists() ? d.data() : null; renderSyncState(); }, () => {});
+  ctx.track(() => unsubMeta());
+  const syncTimer = setInterval(() => { if (todayStr() !== chDay) listenChanges(); renderSyncState(); }, 30000);
+  ctx.track(() => clearInterval(syncTimer));
+  function renderSyncState() {
+    const h = $("[data-helper]"); if (!h) return;
+    const last = syncMeta?.last?.toDate ? syncMeta.last.toDate() : null;
+    const ageMin = last ? (Date.now() - last.getTime()) / 60000 : Infinity;
+    const ok = last && ageMin < 3 && syncMeta.ok !== false;
+    const hm = last ? `${String(last.getHours()).padStart(2, "0")}:${String(last.getMinutes()).padStart(2, "0")}` : "";
+    h.textContent = ok ? `과목 변경 수집 ${hm} 갱신 · 오늘 변경 ${changes.length}건`
+      : !last ? "과목 변경 수집기가 아직 실행된 적이 없습니다 — 바코드 PC에서 수집기를 켜 주세요 (선생님 직접 고르기는 가능)"
+      : syncMeta.ok === false ? `과목 변경 수집 오류 (${hm}): ${syncMeta.err || ""} — 바코드 PC 수집기 창을 확인하세요`
+      : `과목 변경 수집이 ${Math.round(ageMin)}분째 멈춰 있습니다 (마지막 ${hm}) — 바코드 PC 수집기를 확인하세요`;
+    h.className = `muted td-helper ${ok ? "on" : "off"}`;
+  }
+  async function loadRoster() {
+    if (roster || rosterLoading) return; rosterLoading = true;
+    try {
+      const idToken = await ctx.auth.currentUser.getIdToken();
+      const d = await (await fetch(ACCESS_REQUEST_URL, { method: "POST", body: JSON.stringify({ idToken, action: "nameRoster" }) })).json();
+      if (d.ok) roster = new Map((d.students || []).map((x) => [String(x.studentId), x]));
+    } catch (e) { /* 이름 없이 진행 */ }
+    rosterLoading = false;
+  }
+  function checkHelper() { loadRoster(); renderSyncState(); }
   $("[data-scan]").addEventListener("keydown", async (e) => {
     if (e.key !== "Enter") return;
     const v = e.target.value.trim(); if (!v) return;
     e.target.value = "";
-    curStudent = { 학번: v, 이름: "" }; cardTeachers = []; openCards = new Set(); renderGive();
-    $("[data-scan-stat]").textContent = "DSA 조회 중…";
-    try {
-      const d = await (await fetch(`${HELPER_URL}/lookup?hakbeon=${encodeURIComponent(v)}`, { cache: "no-store" })).json();
-      if (!d.ok) { $("[data-scan-stat]").textContent = `${d.msg} · 학번 ${v} — 선생님을 직접 골라 지급할 수 있습니다.`; return; }
-      curStudent = { 학번: v, 이름: d.학생명 || "" };
-      cardTeachers = (d.classes || []).map((c) => ({ 과목: c.과목 || "", 선생님: c.선생님 }));
-      $("[data-scan-stat]").textContent = `학번 ${v}${d.학생명 ? ` · ${d.학생명}` : ""} · 오늘(${d.today}) 변경된 수업 ${cardTeachers.length}개`
-        + (cardTeachers.length ? "" : " — 바뀐 수업이 없습니다. 필요하면 선생님을 직접 고르세요.");
-      if (cardTeachers.length === 1) openCards.add(cardTeachers[0].선생님);
-    } catch (er) {
-      helperOk = false; checkHelper();
-      $("[data-scan-stat]").textContent = `DSA 도우미에 연결하지 못했습니다 · 학번 ${v} — 선생님을 직접 골라 지급하세요.`;
-    }
+    if (!roster) await loadRoster();
+    const st = roster?.get(v);
+    curStudent = { 학번: v, 이름: st?.name || "" };
+    // 그 학생의 오늘 변경 → 항목(과목 칸)별 마지막 변경의 '바뀐 뒤' 선생님
+    const mine = changes.filter((c) => String(c.학번) === v).sort((a, b) => String(a.수정일시).localeCompare(String(b.수정일시)));
+    const bySlot = new Map();
+    for (const c of mine) { const sl = cm_slot(c); bySlot.set(sl, c); }
+    const seen = new Set();
+    cardTeachers = [...bySlot.values()].filter((c) => c.선생님후).filter((c) => !seen.has(c.선생님후) && seen.add(c.선생님후))
+      .map((c) => ({ 과목: c.과목후 || c.항목 || "", 선생님: c.선생님후 }));
+    openCards = new Set(cardTeachers.length === 1 ? [cardTeachers[0].선생님] : []);
+    $("[data-scan-stat]").innerHTML = `학번 ${esc(v)}${st ? ` · ${esc(st.name)}${st.cls ? ` · ${esc(st.cls)}반` : ""}` : ""} · 오늘 변경 ${mine.length}건 → 받을 선생님 ${cardTeachers.length}명`
+      + (cardTeachers.length ? "" : " — 바뀐 수업이 없습니다. 필요하면 선생님을 직접 고르세요.")
+      + (mine.length ? `<details style="margin-top:6px;text-align:left"><summary style="cursor:pointer">오늘 변경 내역 보기</summary>${mine.map((c) =>
+        `<div style="font-size:12px;margin-top:4px">${esc(String(c.수정일시).slice(11, 16))} · ${esc(c.원문)}${c.선생님후 ? ` <b>→ ${esc(c.선생님후)}</b>` : ""}</div>`).join("")}</details>` : "");
     renderGive();
   });
+  // 같은 과목 칸(예: 국어·선택과목의 조합)에서 여러 번 바꿨으면 마지막 것만
+  function cm_slot(c) {
+    const m = String(c.원문 || "").split("▶").pop().match(/([A-Za-z가-힣0-9]+(?:\([가-힣]+\))?)\.?\(([^()]*(?:\([^()]*\))?)\)\)/);
+    return `${c.항목 || ""}|${m ? m[1] : c.원문}`;
+  }
   $("[data-pick-t]").addEventListener("change", (e) => {
     const t = e.target.value; e.target.value = ""; if (!t) return;
     if (!curStudent.학번) { msg("먼저 학번을 스캔하거나 입력하세요.", true); $("[data-scan]").focus(); return; }
