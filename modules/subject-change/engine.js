@@ -536,7 +536,7 @@ function cardHTML(r, mode, compact = false) {
 
   let actions = "";
   const cancelable = F("studentCancel") && (r.status === "pending_homeroom" || (r.status === "pending_admin" && r.skipped) || r.status === "waitlist");
-  if (mode === "student" && cancelable) actions = `<div class="actions"><div class="row"><button class="btn btn-ghost" data-act="cancel" data-id="${r.id}" data-status="${r.status}">신청 취소</button></div></div>`;
+  if (mode === "student" && cancelable && !(env.readOnly && env.readOnly())) actions = `<div class="actions"><div class="row"><button class="btn btn-ghost" data-act="cancel" data-id="${r.id}" data-status="${r.status}">신청 취소</button></div></div>`;
   if (mode === "homeroom" && r.status === "pending_homeroom" && r.homeroom === ui.role) actions = actionBox(r, "homeroom");
   if (mode === "admin" && r.status === "waitlist") actions = actionBox(r, "admin");
   if (mode === "admin" && r.status === "pending_admin") actions = actionBox(r, "admin");
