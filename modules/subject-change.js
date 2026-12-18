@@ -4,7 +4,7 @@
 //   · QSA 와 같은 Google 계정으로 그 프로젝트에도 로그인(linkSignIn)하고, sc_staff/{이메일} 의 role 로 권한을 확인
 //   · 실제 접근 차단은 그 프로젝트의 보안 규칙이 함 (allow read, write: if true 없음)
 //  화면은 ShadowRoot 안에 그려서 QSA 의 CSS·id 와 섞이지 않게 함
-import { getAuth } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getLinkedApp } from "../core/firebase.js";
 import { linkSignIn } from "../core/auth.js";
@@ -79,20 +79,26 @@ export async function mount(el, ctx, page = "settings") {
   const me = ctx.profile.email;
 
   // 1) 과목 변경 프로젝트에 같은 Google 계정으로 로그인
+  //  · 브라우저에 저장된 로그인이 다시 살아날 때까지 먼저 기다림 (안 기다리면 매번 '연결' 버튼이 뜸)
+  //  · 다른 계정으로 연결돼 있으면 그 연결을 끊음 (같이 쓰는 PC 대비)
+  //  · 자동 로그인은 1.5초만 기다리고, 안 되면 버튼을 보여 준 채 QSA 로딩 표시를 바로 끝냄
   const signedIn = () => auth.currentUser && auth.currentUser.email?.toLowerCase() === me;
+  try { await auth.authStateReady(); } catch {}
+  if (auth.currentUser && !signedIn()) { try { await signOut(auth); } catch {} }
+  if (!signedIn()) await Promise.race([linkSignIn(app).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   if (!signedIn()) {
-    try { await linkSignIn(app); } catch (e) { /* 팝업이 막히면 버튼으로 */ }
+    el.innerHTML = `<div class="notice">과목 변경 데이터는 별도 프로젝트에 있어 처음 한 번 더 연결해야 합니다.
+      <button class="btn btn-brand btn-sm" type="button" data-link style="margin-left:var(--s3)">과목 변경 데이터 연결</button></div>`;
+    el.querySelector("[data-link]").onclick = async () => {
+      try { await linkSignIn(app); } catch (e) { note(`로그인하지 못했습니다 (${esc(e.code || e.message)})`, "notice-error"); return; }
+      if (signedIn()) proceed().catch((e) => note(esc(e.message || e), "notice-error"));
+      else note("QSA 와 같은 Google 계정으로 로그인해 주세요.", "notice-error");
+    };
+    return;
   }
-  if (!signedIn()) {
-    await new Promise((resolve) => {
-      el.innerHTML = `<div class="notice">과목 변경 데이터는 별도 프로젝트에 있어 한 번 더 로그인해야 합니다.
-        <button class="btn btn-brand btn-sm" type="button" data-link style="margin-left:var(--s3)">과목 변경 데이터 연결</button></div>`;
-      el.querySelector("[data-link]").onclick = async () => {
-        try { await linkSignIn(app); } catch (e) { note(`로그인하지 못했습니다 (${esc(e.code || e.message)})`, "notice-error"); return; }
-        if (signedIn()) resolve(); else note("QSA 와 같은 Google 계정으로 로그인해 주세요.", "notice-error");
-      };
-    });
-  }
+  return proceed();
+
+  async function proceed() {
 
   // 2) 권한: 전용 프로젝트의 sc_staff/{이메일}
   let staff;
@@ -239,4 +245,5 @@ export async function mount(el, ctx, page = "settings") {
   }
   paintCard(); paintGateBar();
   el.querySelector("[data-refresh]").onclick = () => { el.querySelector("[data-remote]").hidden = true; engine.reload(); };
+  }
 }
