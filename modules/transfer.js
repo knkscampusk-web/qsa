@@ -3,7 +3,7 @@
 //              vehicle 원서접수 차량 · docs 전입신고 서류 · settings 명단·반·서류 설정(교무만)
 //  권한: 'transfer' = 교무(전체 반·설정) / 'transfer-class' = 담임(계정 classes 의 반만 — 보안 규칙이 같은 기준으로 막음)
 //  데이터
-//   · transfer_roster/{반}      { cls, students:[{id,name,gender,status}], at }   ← 정규 마스터(너구리굴 transferRoster)
+//   · transfer_roster/{생활반}  { cls, students:[{id,name,gender,status}], at }   ← 정규 마스터(너구리굴 transferRoster) 반+그룹 (예: M2)
 //   · transfer_records/{학번}   { cls, form, insurance, idCard, military, round, notes, withdrawn,
 //                                 online, charter, snIdCard, qualDoc, offlineDocs, vehicle, snNotes, updatedBy, updatedAt }
 //        서류 값: 0 미확인 · 1 담임확인(✓) · 2 완료(✓✓)  / 수능 서류: 0 · 2
@@ -554,7 +554,7 @@ export async function mount(el, ctx, page = "board") {
     const vs = vehicles();
     body.innerHTML = `
       <section class="card"><div class="card-head"><h2>학생 명단</h2></div><div class="card-body">
-        <p class="muted" style="font-size:13px;line-height:1.7;margin:0 0 var(--s3)">정규 마스터(너구리굴)에서 학번·이름·성별·반·상태를 받아 반별로 저장합니다. 반이 바뀐 학생은 새 반으로 옮겨지고, 서류 체크 기록은 학번 기준이라 그대로 따라갑니다.<br>
+        <p class="muted" style="font-size:13px;line-height:1.7;margin:0 0 var(--s3)">정규 마스터(너구리굴)에서 학번·이름·성별·반·그룹·상태를 받아 <b>생활반(반+그룹, 예: M2)</b>별로 저장합니다. 반이 바뀐 학생은 새 반으로 옮겨지고, 서류 체크 기록은 학번 기준이라 그대로 따라갑니다.<br>
         마지막 불러오기: ${at ? `${at.toLocaleString("ko-KR")} · ${esc(ro.count)}명 · ${esc(ro.by || "")}${ro.tab ? ` · 탭 '${esc(ro.tab)}'` : ""}` : "<b>아직 없음</b>"}</p>
         <div class="toolbar" style="margin:0"><button class="btn" type="button" data-roster><i data-lucide="refresh-cw"></i>정규 마스터에서 명단 불러오기</button><span class="muted" data-rmsg>${esc(st.m.rmsg || "")}</span></div>
       </div></section>
@@ -635,7 +635,9 @@ export async function mount(el, ctx, page = "board") {
       if (!r.ok) throw new Error(r.error || "실패");
       const byCls = new Map();
       for (const x of r.students || []) {
-        const cls = String(x.cls || "").trim() || "미배정";
+        // 반 단위는 생활반 = 반 + 그룹 (예: 반 M · 그룹 2 → M2). 그룹이 비어 있으면 반 그대로
+        const big = String(x.cls || "").trim(), grp = String(x.group || "").trim();
+        const cls = big ? big + grp : "미배정";
         if (!byCls.has(cls)) byCls.set(cls, []);
         byCls.get(cls).push({ id: String(x.studentId), name: x.name || "", gender: x.gender || "", status: x.status || "" });
       }
