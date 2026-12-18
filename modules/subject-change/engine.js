@@ -967,6 +967,20 @@ function textsHTML() {
 }
 
 /* ───── 설정: 기능 설정 (전체 스위치 + 지금 적용 중인 규칙 요약) ───── */
+const GATE_UI = { open: ["열기", "학생이 들어와서 신청·취소할 수 있습니다."], view: ["보기만", "학생은 내 신청 현황만 봅니다. 신청·취소는 막힙니다."], closed: ["닫기", "학생에게 안내 문구만 보입니다. 이미 들어와 있던 학생도 바로 막힙니다."] };
+const GATE_DEF_MSG = { view: "지금은 과목 변경 신청·취소를 잠시 멈췄습니다. 내 신청 현황은 볼 수 있어요.", closed: "지금은 과목 변경 신청 페이지를 점검하고 있습니다. 잠시 후 다시 들어와 주세요." };
+function gateBoxHTML() {
+  const now = ["open", "view", "closed"].includes(data.settings.studentGate) ? data.settings.studentGate : "open";
+  const pick = ui.gatePick || now;
+  return `<div class="gatebox g-${now}">
+    <div class="gatebox-h"><i data-lucide="door-open"></i><b>학생 페이지</b><span class="gate-now">지금: ${GATE_UI[now][0]}</span></div>
+    <div class="gate-seg" role="radiogroup" aria-label="학생 페이지">${Object.keys(GATE_UI).map((g) => `<button type="button" role="radio" aria-checked="${g === pick}" class="gate-btn g-${g} ${g === pick ? "on" : ""}" data-act="gatePick" data-gate="${g}">${GATE_UI[g][0]}</button>`).join("")}</div>
+    <p class="small muted" style="margin:8px 0">${esc(GATE_UI[pick][1])}</p>
+    <label class="small" style="display:block;font-weight:700;margin-bottom:4px">학생에게 보일 안내 문구 <span class="muted" style="font-weight:400">(보기만·닫기일 때, 비우면 기본 문구)</span></label>
+    <textarea id="gateMsg" rows="2" ${pick === "open" ? "disabled" : ""} placeholder="${esc(GATE_DEF_MSG[pick] || GATE_DEF_MSG.closed)}">${esc(data.settings.gateMsg || "")}</textarea>
+    <div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="btn btn-primary" data-act="gateSave" ${pick === now && !ui.gatePick ? "" : ""}><i data-lucide="save"></i>저장</button></div>
+  </div>`;
+}
 function featuresHTML() {
   const sw = (it) => { const on = F(it.key); return `<label class="fsw ${on ? "on" : ""}">
     <span class="fsw-txt"><b>${esc(it.label)}</b><small>${esc(on ? it.on : it.off)}</small></span>
@@ -977,6 +991,7 @@ function featuresHTML() {
   const P = data.settings.periods || [];
   const openP = P.filter((p) => periodState(p).on);
   return `<section class="card"><h2><i data-lucide="toggle-right"></i>기능 설정${helpIcon("features")}</h2>
+    ${gateBoxHTML()}
     ${offCount ? `<p class="small" style="margin:0 0 12px"><span class="pill wait">꺼진 기능 ${offCount}개</span></p>` : ""}
     <div class="fgroups">${FEATURES.map((g) => ({ ...g, items: g.items.filter((it) => !FIXED_ON.has(it.key)) })).filter((g) => g.items.length).map((g) => `<div class="fgroup"><div class="fgroup-h"><i data-lucide="${g.icon}"></i>${esc(g.group)}</div>${g.items.map(sw).join("")}</div>`).join("")}</div>
     <details class="fixed-d"><summary>항상 켜져 있는 기능 ${fixedList.length}개</summary><p class="small muted">${fixedList.map(esc).join(" · ")}</p></details>
@@ -1654,6 +1669,14 @@ $app.addEventListener("click", async (e) => {
     case "toggleRule": ui.ruleOpen = ui.ruleOpen === el.dataset.rid ? null : el.dataset.rid; render(); return;
     case "toggleBundle": if (e.target.closest("button[data-act='moveBundle']")) return; ui.bundleOpen = ui.bundleOpen === el.dataset.bid ? null : el.dataset.bid; render(); return;
     case "listTab": ui.listTab = el.dataset.k; render(); return;
+    case "gatePick": ui.gatePick = el.dataset.gate; render(); return;
+    case "gateSave": {
+      const g = ui.gatePick || data.settings.studentGate || "open";
+      const m = (document.getElementById("gateMsg")?.value || "").trim();
+      if (g === "closed" && data.settings.studentGate !== "closed" && !await confirmBox("학생 페이지를 닫을까요? 이미 들어와 있는 학생도 바로 안내 문구만 보게 됩니다.", "닫기")) return;
+      data.settings.studentGate = g; data.settings.gateMsg = m; ui.gatePick = null;
+      toast(`학생 페이지를 '${GATE_UI[g][0]}'(으)로 저장했습니다.`); break;
+    }
     case "featReset": if (!await confirmBox("모든 기능을 기본값(켜짐)으로 되돌릴까요?", "되돌리기")) return; data.settings.features = {}; toast("모든 기능을 기본값으로 되돌렸습니다."); break;
     case "limEdit": ui.limEdit = el.dataset.gid || null; render(); return;
     case "xAdd": case "xDel": {
