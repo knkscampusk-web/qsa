@@ -24,7 +24,9 @@ import {
 import { buildIndex, matchSlots } from "./matcher.js";
 
 export const PUBLIC_KEYS = ["bundles", "periods", "hiddenCourses", "courseStatus", "videoOk", "features",
-  "introMsg", "noticeMsg", "closedMsg", "noBundleMsg", "sameTimeMsg"];
+  "introMsg", "noticeMsg", "closedMsg", "noBundleMsg", "sameTimeMsg", "studentGate", "gateMsg"];
+// 학생 페이지 스위치(v7): open 열기 / view 보기만 / closed 닫기 — public 문서 맨 위 gate 칸에도 써서 보안 규칙이 읽음
+export const GATES = ["open", "view", "closed"];
 export const SHARED_KEYS = ["phrases", "lists", "classMath", "mathTeachers", "lncTeachers", "crossProxy", "hiddenSubjects"];
 export const PRIVATE_KEYS = ["staff", "accounts"];
 // 반별 수학담임 → 그 반 학생의 hrMath (Apps Script v5 와 같은 계산: 반 전체 → 반 글자, 'm-' 붙임)
@@ -226,6 +228,10 @@ export function createStore(db, { defaults, who, onError, onRemoteChange, onConf
   }
 
   const clone = (v) => JSON.parse(JSON.stringify(v || {}));
+  function gateInfo() {
+    const s = (st.pub || {}).settings || {};
+    return { gate: GATES.includes(s.studentGate) ? s.studentGate : "open", msg: s.gateMsg || "" };
+  }
   function getData() {
     const base = emptyData(defaults);
     const pub = st.pub || {}, shared = st.shared || {}, priv = st.priv || {};
@@ -245,6 +251,8 @@ export function createStore(db, { defaults, who, onError, onRemoteChange, onConf
       data.settings.lncTeachers = hl ? [hl.slice(2)] : [];
       data.settings.classMath = hm && me.cls ? { [String(me.cls).charAt(0)]: hm } : {};
       data.settings.lists = (pub.settings?.listsMeta || []).map((m) => ({ ...m, ids: (me.lists || []).includes(m.id) ? [sid] : [] }));
+      // 스위치 '보기만': 신청 기간을 모두 닫힌 것으로 보여 줌 (취소 버튼은 화면에서 숨김, 보안 규칙도 막음)
+      if (gateInfo().gate !== "open") data.settings.periods = (data.settings.periods || []).map((p) => ({ ...p, force: "closed" }));
     }
     data.students = clone(students(data.courses).students);
     if (withRequests) {
@@ -271,7 +279,8 @@ export function createStore(db, { defaults, who, onError, onRemoteChange, onConf
     const b = writeBatch(db);
     let n = 0;
     const meta = { updatedAt: serverTimestamp(), updatedBy: who || "" };
-    if (j.pub !== JSON.stringify(st.pub || {})) { b.set(doc(db, "sc_config", "public"), { json: j.pub, ...meta }); n++; }
+    const gate = GATES.includes(data.settings.studentGate) ? data.settings.studentGate : "open";
+    if (j.pub !== JSON.stringify(st.pub || {})) { b.set(doc(db, "sc_config", "public"), { json: j.pub, gate, ...meta }); n++; }
     if (j.shared !== JSON.stringify(st.shared || {}) || !st.sharedExists) { b.set(doc(db, "sc_config", "shared"), { json: j.shared, ...meta }); n++; }
     if (j.priv !== JSON.stringify(st.priv || {})) {
       b.set(doc(db, "sc_config", "private"), { json: j.priv, classMath: data.settings.classMath || {}, ...meta }); n++;
@@ -377,7 +386,7 @@ export function createStore(db, { defaults, who, onError, onRemoteChange, onConf
   }
 
   return {
-    ready, getData, saveData, loadStudents, syncStudents: () => syncStudents(),
+    ready, getData, saveData, loadStudents, syncStudents: () => syncStudents(), gateInfo,
     studentInfo: () => ({ count: Object.values(st.raw).filter((s) => !s.inactive).length, at: st.studentsAt, unmatched: st.derived?.unmatched || 0 }),
     close() { unsubs.forEach((u) => u()); },
   };
