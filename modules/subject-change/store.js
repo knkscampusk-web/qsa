@@ -155,12 +155,16 @@ export function createStore(db, { defaults, who, onError, onRemoteChange, onConf
     derived: null, derivedKey: "", reqParts: {}, memoParts: {}, reqs: {}, memos: {} };
   const written = { pub: "", shared: "", priv: "", phr: "" };
   const unsubs = [];
-  let resolveReady;
-  const ready = new Promise((r) => { resolveReady = r; });
+  let resolveReady, rejectReady, settled = false;
+  const ready = new Promise((r, j) => { resolveReady = r; rejectReady = j; });
   const seen = { pub: false, shared: student, priv: !admin, phr: admin || student, reqs: !withRequests, memos: !withRequests || student };
-  const maybeReady = () => { if (Object.values(seen).every(Boolean)) resolveReady(); };
+  const maybeReady = () => { if (!settled && Object.values(seen).every(Boolean)) { settled = true; resolveReady(); } };
   const parse = (snap) => { try { return snap.exists() && snap.data().json ? JSON.parse(snap.data().json) : {}; } catch { return {}; } };
-  const err = (what) => (e) => onError?.(new Error(`${what}을(를) 읽지 못했습니다 (${e.code || e.message})`));
+  // 읽기가 거부되면: 처음 불러오는 중이면 ready 를 실패로 끝냄(화면이 '불러오는 중'에 멈추지 않게), 그 뒤면 오류 안내
+  const err = (what) => (e) => {
+    const x = Object.assign(new Error(`${what}을(를) 읽지 못했습니다 (${e.code || e.message})`), { code: e.code });
+    if (!settled) { settled = true; rejectReady(x); } else onError?.(x);
+  };
   const watchDoc = (ref, key, label) => unsubs.push(onSnapshot(ref, (s) => {
     const v = parse(s); const changed = seen[key] && JSON.stringify(v) !== written[key];
     st[key] = v; if (key === "shared") st.sharedExists = s.exists();
