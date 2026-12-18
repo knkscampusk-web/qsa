@@ -58,6 +58,16 @@ export const linkedProjects = {
     messagingSenderId: "939967968083",
     appId: "1:939967968083:web:1568dc80234631618827a6",
   },
+  //  · subjectChange: 과목 변경 전용 프로젝트(quetta-subject-change). 설정·처리·담임 화면이 읽고 씀
+  //    값은 Firebase 콘솔 > 프로젝트 설정 > 내 앱(웹)에서 복사. 비밀 키 아님 (API 키 HTTP referrer 제한 필수)
+  subjectChange: {
+    apiKey: "AIzaSyCPXJwBQ-hVksCF5IvX94YMN1bibzbP5bc",
+    authDomain: "quetta-subject-change.firebaseapp.com",
+    projectId: "quetta-subject-change",
+    storageBucket: "quetta-subject-change.firebasestorage.app",
+    messagingSenderId: "10703872825",
+    appId: "1:10703872825:web:f1dd28f38af1b29d1d3ee8",
+  },
   enroll: {
     apiKey: "AIzaSyAtIteJqFLAjZk-OOaj3nkkZVD77vYFZ4o",
     authDomain: "quetta-2ea94.firebaseapp.com",
@@ -78,6 +88,8 @@ export const linkedProjects = {
 //       also: [다른 메뉴 ID] 가 있으면 그 권한으로도 들어올 수 있습니다.
 // 새 모듈을 이식하면 loader 를 채우고 ready:true 로 바꾸면 됩니다.
 // 전입신고 하위 화면은 모두 modules/transfer.js 하나에서 page 이름으로 나눠 그림
+// 과목 변경 화면은 모두 modules/subject-change.js 하나에서 page 이름으로 나눠 그림
+const scPage = (page) => () => import("../modules/subject-change.js").then((m) => ({ mount: (el, ctx) => m.mount(el, ctx, page) }));
 const tfPage = (page) => () => import("../modules/transfer.js").then((m) => ({ mount: (el, ctx) => m.mount(el, ctx, page) }));
 export const menu = [
   { id: "home",        label: "홈",        icon: "house",              ready: true,  loader: () => import("../modules/home.js") },
@@ -109,6 +121,12 @@ export const menu = [
   ] },
   { id: "textbook-import", label: "교재 입고 원본 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/textbook-import.js") },
   { id: "lecture",     label: "특강 관리", icon: "presentation",       ready: false },
+  // 과목 변경: 처리·설정 = 교무 관리자 전원(행정실) / 담임 = 'sc-homeroom' 권한 (실제 차단은 과목 변경 프로젝트의 보안 규칙)
+  { label: "과목 변경", icon: "repeat", children: [
+    { id: "sc",          label: "처리",  ready: false, adminOnly: true },
+    { id: "sc-homeroom", label: "담임",  ready: false, grantLabel: "과목 변경 (담임)" },
+    { id: "sc-settings", label: "설정",  ready: true, adminOnly: true, loader: scPage("settings") },
+  ] },
   { group: "유틸리티" },
   { id: "cert",        label: "증명서 발급", icon: "file-badge",       ready: true, loader: () => import("../modules/cert.js") },
   { id: "cert-import", label: "증명서 기존 이력 가져오기", icon: "download-cloud", ready: true, hidden: true, perm: "cert", loader: () => import("../modules/cert-import.js") },
