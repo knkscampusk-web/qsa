@@ -14,11 +14,11 @@
 {
   "imports": {
     "./core/auth.js": "./core/auth.js?v=20261215142011",
-    "./core/config.js": "./core/config.js?v=20261217111500",
+    "./core/config.js": "./core/config.js?v=20261218110000",
     "./core/firebase.js": "./core/firebase.js?v=20261215142011",
     "./core/router.js": "./core/router.js?v=20261215142011",
     "./core/tb-items.js": "./core/tb-items.js?v=20261217161000",
-    "./modules/accounts.js": "./modules/accounts.js?v=20261217111500",
+    "./modules/accounts.js": "./modules/accounts.js?v=20261218110000",
     "./modules/cert-import.js": "./modules/cert-import.js?v=20261215142011",
     "./modules/cert.js": "./modules/cert.js?v=20261215165000",
     "./modules/cert/legacy.js": "./modules/cert/legacy.js?v=20261215142011",
@@ -36,6 +36,7 @@
     "./modules/seat.js": "./modules/seat.js?v=20261215142011",
     "./modules/settings.js": "./modules/settings.js?v=20261215142011",
     "./modules/sms.js": "./modules/sms.js?v=20261215142011",
+    "./modules/transfer.js": "./modules/transfer.js?v=20261218110000",
     "./modules/textbook-import.js": "./modules/textbook-import.js?v=20261217161000",
     "./modules/textbook-dist.js": "./modules/textbook-dist.js?v=20261218091500",
     "./modules/textbook.js": "./modules/textbook.js?v=20261217161000"
@@ -158,7 +159,7 @@
   </div>
 
   <script type="module">
-    import { firebaseConfig, menu, flatMenu, canSee, grantableMenus, ACCESS_REQUEST_URL } from "./core/config.js";
+    import { firebaseConfig, menu, flatMenu, canSee, grantableMenus, grantLabelOf, ACCESS_REQUEST_URL } from "./core/config.js";
 
     // 설정값이 비어 있으면 Firebase 를 건드리기 전에 안내하고 멈춤
     const unset = Object.values(firebaseConfig).some((v) => String(v).startsWith("PASTE_"));
@@ -222,7 +223,7 @@
           groupEl.className = "nav-group";
           groupEl.textContent = m.group;
         } else if (m.children) {
-          const kids = m.children.filter((c) => canSee(profile, c));
+          const kids = m.children.filter((c) => !c.grantOnly && canSee(profile, c));
           if (!kids.length) continue;
           const btn = document.createElement("button");
           btn.type = "button";
@@ -319,7 +320,7 @@
       for (const m of grantableMenus) {
         const l = document.createElement("label");
         const c = document.createElement("input");
-        const lab = m.parent ? `${m.parent} › ${m.label}` : m.label;
+        const lab = grantLabelOf(m);
         c.type = "checkbox"; c.value = lab;
         if (m.id === "seating") c.checked = true;
         l.append(c, document.createTextNode(" " + lab));
