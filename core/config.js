@@ -123,8 +123,8 @@ export const menu = [
   { id: "lecture",     label: "특강 관리", icon: "presentation",       ready: false },
   // 과목 변경: 처리·설정 = 교무 관리자 전원(행정실) / 담임 = 'sc-homeroom' 권한 (실제 차단은 과목 변경 프로젝트의 보안 규칙)
   { label: "과목 변경", icon: "repeat", children: [
-    { id: "sc",          label: "처리",  ready: false, adminOnly: true },
-    { id: "sc-homeroom", label: "담임",  ready: false, grantLabel: "과목 변경 (담임)" },
+    { id: "sc",          label: "처리",  ready: true,  adminOnly: true, loader: scPage("process") },
+    { id: "sc-homeroom", label: "담임",  ready: true,  grantLabel: "과목 변경 (담임)", loader: scPage("homeroom") },
     { id: "sc-settings", label: "설정",  ready: true, adminOnly: true, loader: scPage("settings") },
   ] },
   { group: "유틸리티" },

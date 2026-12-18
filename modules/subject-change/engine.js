@@ -306,6 +306,7 @@ const slotText = (id) => compactSlots(data.courses[id].slots, false);
 const sorted = (arr) => [...arr].sort((a, b) => b.createdAt.localeCompare(a.createdAt)); // 최신순
 const oldestFirst = (arr) => [...arr].sort((a, b) => a.createdAt.localeCompare(b.createdAt)); // 오래된 순
 const nowISO = () => new Date().toISOString();
+const newReqId = () => "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 /* 브라우저 기본 경고창 대신 쓰는 화면 안 경고창 */
 function dialog(msg, { cancel = true, okText = "확인", cancelText = "취소", detail = "", check = "" } = {}) {
   return new Promise((res) => {
@@ -2021,11 +2022,11 @@ $app.addEventListener("submit", async (e) => {
   if (wantVideo0 && videoCap(sid) && videoCount(sid) - (isVideo(sid, from) ? 1 : 0) >= videoCap(sid)) { toast(`영상 수업은 최대 ${videoCap(sid)}개까지라 영상으로 신청할 수 없습니다. 강의실 수업으로 골라 주세요.`, "no"); return; }
   const wantVideo = live.kind === "video" || live.kind === "vswap" || (live.kind === "teacher" && !isOther && F("videoWish") && videoOk(to) && document.querySelector('input[name="wantMode"]:checked')?.value === "video");
   const st = data.students[sid];
-  const at = nowISO(); let id = "r" + data.seq++;
+  const at = nowISO(); let id = newReqId();
   const need = needHomeroom(live, from, to);
   const hr = homeroomFor(sid, b.route);
   const noHomeroom = need && !hr;
-  const who = proxy ? (isHR() ? { role: HR_TYPE[HR[ui.role].type], name: HR[ui.role].name } : { role: "행정실", name: data.currentStaff || "행정실" }) : null;
+  const who = proxy ? (isHR() ? { role: HR_TYPE[HR[ui.role].type], name: HR[ui.role].name, hr: ui.role } : { role: "행정실", name: data.currentStaff || "행정실" }) : null;
   const cross = proxy && isHR() && need && hr && hr !== ui.role; // 다른 담임 과목을 접수
   const crossMode = data.settings.crossProxy || "ask";
   const selfApprove = proxy && need && isHR() && (ui.role === hr || (cross && crossMode === "self")); // 담당 담임(또는 설정상 접수 담임) 승인으로 처리
@@ -2040,7 +2041,7 @@ $app.addEventListener("submit", async (e) => {
     if (!await dialog("DSA에서 먼저 처리했나요?", { okText: "등록하고 승인", detail, check: F("dsaConfirm") ? "DSA에서 위 변경을 처리 완료했습니다." : "" })) return;
     load(); // 확인 창 동안 다른 창에서 바뀐 내용 반영
     if (data.requests.some((q) => q.student === sid && q.from === from && ACTIVE.includes(q.status))) { await alertBox("그 사이에 이 수업으로 다른 신청이 등록되었습니다. 목록을 확인해 주세요."); render(); return; }
-    id = "r" + data.seq++;
+    id = newReqId();
   }
   const req = { id, student: sid, from, to, toText, toStatus: isOther ? "" : courseStatus(to), wantVideo, videoOnly: live.kind === "vswap", modeChange, kind: live.kind, ruleId: live.id, periodId: live.period.id, periodName: live.period.name,
     subject: b.name, bundleId: b.id, homeroom: hr, skipped: !need || noHomeroom, noHomeroom, proxyBy: who,

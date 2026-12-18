@@ -1,5 +1,5 @@
 // 수업운영 › 과목 변경 (미리보기 v21 이식)
-//  화면(page): settings 설정 (처리·담임은 다음 단계)
+//  화면(page): process 처리(행정실) · settings 설정(행정실) · homeroom 담임 (sc_staff 의 hrIds 담당분만)
 //  데이터: 전용 Firebase 프로젝트 quetta-subject-change (core/config.js 의 linkedProjects.subjectChange)
 //   · QSA 와 같은 Google 계정으로 그 프로젝트에도 로그인(linkSignIn)하고, sc_staff/{이메일} 의 role 로 권한을 확인
 //   · 실제 접근 차단은 그 프로젝트의 보안 규칙이 함 (allow read, write: if true 없음)
@@ -84,10 +84,17 @@ export async function mount(el, ctx, page = "settings") {
   // 2) 권한: 전용 프로젝트의 sc_staff/{이메일}
   let staff;
   try { const s = await getDoc(doc(db, "sc_staff", me)); staff = s.exists() ? s.data() : null; } catch (e) { staff = null; }
-  if (page === "settings" && staff?.role !== "admin") {
-    note(`이 계정(<b>${esc(me)}</b>)은 과목 변경 행정실 계정으로 등록돼 있지 않습니다. 설정은 행정실 계정만 바꿀 수 있습니다.`, "notice-error");
+  const asHr = page === "homeroom";
+  const hrIds = asHr ? (staff?.hrIds || []).filter((x) => typeof x === "string" && x) : [];
+  if (asHr && (staff?.role !== "homeroom" || !hrIds.length)) {
+    note(`이 계정(<b>${esc(me)}</b>)은 과목 변경 담임 계정으로 등록돼 있지 않습니다. 행정실에 담임 등록을 요청해 주세요.`, "notice-error");
     return;
   }
+  if (!asHr && staff?.role !== "admin") {
+    note(`이 계정(<b>${esc(me)}</b>)은 과목 변경 행정실 계정으로 등록돼 있지 않습니다. ${page === "settings" ? "설정" : "처리"}은 행정실 계정만 할 수 있습니다.`, "notice-error");
+    return;
+  }
+  const withRequests = page !== "settings";
 
   // 3) 데이터
   let host = null, engine = null;
@@ -95,8 +102,19 @@ export async function mount(el, ctx, page = "settings") {
     const box = el.querySelector("[data-err]"); if (!box) return;
     box.hidden = false; box.textContent = e.message;
   };
-  const store = createStore(db, { defaults: DEFAULTS, who: me, onError: showErr,
-    onRemoteChange: () => { const b = el.querySelector("[data-remote]"); if (b) b.hidden = false; } });
+  // 다른 사람이 바꾸면: 입력 중이 아니면 바로 다시 그림, 입력 중이면 안내만
+  const typing = () => { const a = host?.shadowRoot?.activeElement; return !!a && /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName) && !!a.value; };
+  const onRemote = () => {
+    if (engine && !typing()) { engine.reload(); return; }
+    const b = el.querySelector("[data-remote]"); if (b) b.hidden = false;
+  };
+  const store = createStore(db, { defaults: DEFAULTS, who: me, onError: showErr, withRequests,
+    role: asHr ? "homeroom" : "admin", hrIds,
+    onRemoteChange: onRemote,
+    onConflict: (ids) => {
+      showErr(new Error(`다른 사람이 먼저 처리한 신청이 있어 ${ids.length}건은 저장하지 않았습니다. 최신 상태로 다시 보여 드립니다.`));
+      engine?.reload();
+    } });
   ctx.track(() => store.close());
   el.innerHTML = `<p class="muted">불러오는 중…</p>`;
   try {
@@ -106,28 +124,57 @@ export async function mount(el, ctx, page = "settings") {
     return;
   }
 
+  // 행정실: 가져오기로 새로 들어온 학생에게 반별 수학담임·대상 명단을 맞춰 둠 (바뀐 학생만 씀)
+  if (!asHr) store.syncStudents();
   const info = store.studentInfo();
   el.innerHTML = `
     <div class="notice notice-error" data-err hidden></div>
-    <div class="notice" data-remote hidden>다른 사람이 과목 변경 설정을 바꿨습니다. <button class="btn btn-line btn-sm" type="button" data-refresh>최신으로 다시 보기</button></div>
+    <div class="notice" data-remote hidden>다른 사람이 과목 변경 ${withRequests ? "신청이나 설정" : "설정"}을 바꿨습니다. <button class="btn btn-line btn-sm" type="button" data-refresh>최신으로 다시 보기</button></div>
+    ${asHr && hrIds.length > 1 ? `<label class="muted" style="display:inline-flex;gap:var(--s2);align-items:center;margin:0 0 var(--s3);font-size:13px">담당<select data-hrpick class="input" style="width:auto"></select></label>` : ""}
     <p class="muted" data-stinfo style="margin:0 0 var(--s3);font-size:13px"></p>
     <div data-host></div>`;
   const paintInfo = () => {
     const i = store.studentInfo();
+    if (asHr) { el.querySelector("[data-stinfo]").textContent = `담당 학생 ${i.count}명 (${i.at.toLocaleString("ko-KR")} 기준)`; return; }
     el.querySelector("[data-stinfo]").textContent = i.count
       ? `학생 ${i.count}명 (${i.at.toLocaleString("ko-KR")} 기준) · 수업 목록과 맞지 않은 시간표 칸 ${i.unmatched}개 (자습·종강 수업 포함)`
       : "아직 학생 명단이 없습니다. 과목변경 Apps Script 에서 '가져오기_반영'을 먼저 실행하세요.";
   };
-  host = el.querySelector("[data-host]");
-  const shadow = host.attachShadow({ mode: "open" });
-  shadow.innerHTML = `<style>${ENGINE_CSS}</style>${SHELL}`;
-  engine = createEngine({
-    root: shadow, role: "admin", tab: page,
-    getData: () => store.getData(),
-    saveData: (d) => { store.saveData(d); },
-    emptyData: () => store.getData(),
-    icons: () => iconsIn(shadow),
-  });
+  let shadow = null;
+  // 담임: 담임 표시(m-이름 / l-이름)가 행정실 설정의 담임 명단에 있어야 담임 화면이 열림 (없으면 화면이 행정실 모양으로 그려지므로 막음)
+  const hrName = (id) => id.slice(2);
+  const known = (id) => { const s = store.getData().settings; return (id.startsWith("m-") ? s.mathTeachers : id.startsWith("l-") ? s.lncTeachers : []).includes(hrName(id)); };
+  const KEY = `sc-hr:${me}`;
+  const start = (hr) => {
+    if (asHr && !known(hr)) {
+      note(`행정실 설정의 ${hr.startsWith("m-") ? "수학담임" : "L&C담임"} 명단에 <b>${esc(hrName(hr))}</b> 선생님이 없습니다. 행정실에 확인을 요청해 주세요.`, "notice-error");
+      return;
+    }
+    // 담당을 바꾸면 화면 자리를 새로 만듦 (이전 화면의 클릭 처리 등이 남지 않게)
+    const fresh = document.createElement("div");
+    fresh.setAttribute("data-host", "");
+    el.querySelector("[data-host]").replaceWith(fresh);
+    host = fresh; shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = `<style>${ENGINE_CSS}</style>${SHELL}`;
+    engine = createEngine({
+      root: shadow, role: asHr ? hr : "admin", tab: page === "process" || asHr ? "pending" : page,
+      getData: () => store.getData(),
+      saveData: (d) => { store.saveData(d); },
+      emptyData: () => store.getData(),
+      icons: () => iconsIn(shadow),
+    });
+  };
+  let cur = "";
+  if (asHr) {
+    try { cur = sessionStorage.getItem(KEY) || ""; } catch {}
+    if (!hrIds.includes(cur)) cur = hrIds[0];
+    const pick = el.querySelector("[data-hrpick]");
+    if (pick) {
+      pick.innerHTML = hrIds.map((id) => `<option value="${esc(id)}" ${id === cur ? "selected" : ""}>${id.startsWith("m-") ? "수학담임" : "L&C담임"} ${esc(hrName(id))}</option>`).join("");
+      pick.onchange = () => { cur = pick.value; try { sessionStorage.setItem(KEY, cur); } catch {} start(cur); };
+    }
+  }
+  start(cur);
   void info; paintInfo();
   el.querySelector("[data-refresh]").onclick = () => { el.querySelector("[data-remote]").hidden = true; engine.reload(); };
 }
