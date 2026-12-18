@@ -1,12 +1,13 @@
 // 관리 › 계정 관리 (관리자만)
-//  · 계정 = qsa_admins/{이메일 소문자}  { name, dept, role, menus, updatedAt, updatedBy }
+//  · 계정 = qsa_admins/{이메일 소문자}  { name, dept, role, menus, classes?, updatedAt, updatedBy }
+//  · classes: 전입신고 '담임' 권한(transfer-class)일 때 담당 반 목록 (보안 규칙이 이 반 학생만 허용)
 //  · 관리자(admin): 전체 메뉴 + 계정 관리 / 일반(member): 체크한 메뉴만
 //  · 본인 계정은 여기서 수정·삭제할 수 없음 (실수로 관리자 권한을 잃는 것 방지, 콘솔에서만)
 //  · 실제 권한 검사는 firestore.rules 가 같은 기준으로 합니다
 import {
   collection, getDocs, doc, setDoc, deleteDoc, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { grantableMenus, permOf } from "../core/config.js";
+import { grantableMenus, grantLabelOf, permOf } from "../core/config.js";
 
 const DEPT_SUGGEST = ["교무", "행정", "경영지원", "상담", "생활관리"];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -14,7 +15,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export async function mount(el, ctx) {
   const { db, profile } = ctx;
   const me = profile.email;
-  const menuOpts = grantableMenus.map((m) => ({ key: permOf(m), label: m.parent ? `${m.parent} › ${m.label}` : m.label, ready: m.ready }))
+  const menuOpts = grantableMenus.map((m) => ({ key: permOf(m), label: grantLabelOf(m), ready: m.ready || m.grantOnly }))
     .filter((m, i, arr) => arr.findIndex((x) => x.key === m.key) === i);
   const labelOf = (key) => menuOpts.find((m) => m.key === key)?.label || key;
   let accounts = [];
@@ -42,6 +43,8 @@ export async function mount(el, ctx) {
         <div class="acc-menus">
           <div class="acc-menus-head"><b>허용 메뉴</b><span class="muted" data-menus-hint>체크한 메뉴만 보이고 사용할 수 있습니다.</span></div>
           <div class="acc-checks" data-checks></div>
+          <label class="acc-field" data-cls-wrap hidden style="margin-top:var(--s4);max-width:520px"><span>담당 반 (전입신고 담임) — 쉼표로 구분</span>
+            <input class="input" data-f="classes" placeholder="예: K1, K2" autocomplete="off"></label>
         </div>
 
         <div class="toolbar" style="margin:var(--s5) 0 0">
@@ -106,12 +109,17 @@ export async function mount(el, ctx) {
     $("[data-menus-hint]").textContent = admin ? "관리자는 모든 메뉴를 볼 수 있어 따로 고르지 않습니다." : "체크한 메뉴만 보이고 사용할 수 있습니다.";
   };
   f("role").addEventListener("change", syncRole);
+  // 전입신고 담임 권한을 체크했을 때만 '담당 반' 칸을 보여 줌
+  const syncCls = () => { $("[data-cls-wrap]").hidden = !checks.querySelector('input[value="transfer-class"]')?.checked; };
+  checks.addEventListener("change", syncCls);
+  const parseClasses = (v) => [...new Set(String(v || "").split(/[,\s]+/).map((x) => x.trim()).filter(Boolean))];
 
   function resetForm() {
     editing = null;
     f("email").value = ""; f("email").disabled = false;
     f("name").value = ""; f("dept").value = ""; f("role").value = "member";
     checks.querySelectorAll("input").forEach((c) => { c.checked = false; });
+    f("classes").value = ""; syncCls();
     $("[data-form-title]").textContent = "계정 추가";
     $('[data-act="save"] span').textContent = "계정 추가";
     $('[data-act="cancel"]').hidden = true;
@@ -126,6 +134,7 @@ export async function mount(el, ctx) {
     f("role").value = a.role === "admin" ? "admin" : "member";
     const set = new Set(a.menus || []);
     checks.querySelectorAll("input").forEach((c) => { c.checked = set.has(c.value); });
+    f("classes").value = (a.classes || []).join(", "); syncCls();
     $("[data-form-title]").textContent = `계정 수정 · ${a.id}`;
     $('[data-act="save"] span').textContent = "변경 저장";
     $('[data-act="cancel"]').hidden = false;
@@ -164,7 +173,9 @@ export async function mount(el, ctx) {
         tags.innerHTML = '<span class="muted">없음</span>';
       } else {
         for (const k of a.menus) {
-          const t = document.createElement("span"); t.className = "badge"; t.textContent = labelOf(k); tags.append(t);
+          const t = document.createElement("span"); t.className = "badge";
+          t.textContent = k === "transfer-class" && (a.classes || []).length ? `${labelOf(k)} · ${a.classes.join(", ")}` : labelOf(k);
+          tags.append(t);
         }
       }
       const act = tr.querySelector(".acc-actions");
@@ -201,7 +212,10 @@ export async function mount(el, ctx) {
     const dept = f("dept").value.trim();
     const role = f("role").value === "admin" ? "admin" : "member";
     const menus = role === "admin" ? [] : [...checks.querySelectorAll("input:checked")].map((c) => c.value);
+    const classes = menus.includes("transfer-class") ? parseClasses(f("classes").value) : [];
 
+    if (menus.includes("transfer-class") && !classes.length) return msg("전입신고 담임 권한에는 담당 반을 하나 이상 입력해 주세요.", true);
+    if (classes.length > 30 || classes.some((c) => c.length > 20)) return msg("담당 반은 30개까지, 반 이름은 20자까지입니다.", true);
     if (!EMAIL_RE.test(email)) return msg("이메일 형식을 확인해 주세요.", true);
     if (email === me) return msg("본인 이름·부서는 오른쪽 위 내 이름 메뉴에서 바꿀 수 있습니다. 역할·메뉴는 다른 관리자가 바꿔야 합니다.", true);
     if (!name) return msg("이름(또는 대표 계정명)을 입력해 주세요.", true);
@@ -214,7 +228,7 @@ export async function mount(el, ctx) {
     btn.disabled = true;
     try {
       await setDoc(doc(db, "qsa_admins", email), {
-        name, dept, role, menus, updatedAt: serverTimestamp(), updatedBy: me,
+        name, dept, role, menus, ...(classes.length ? { classes } : {}), updatedAt: serverTimestamp(), updatedBy: me,
       });
       msg(editing ? "변경했습니다." : "추가했습니다. 이제 이 계정으로 로그인할 수 있습니다.");
       resetForm();
