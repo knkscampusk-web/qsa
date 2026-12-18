@@ -152,17 +152,6 @@ export async function mount(el, ctx, page = "settings") {
     <div class="notice notice-error" data-err hidden></div>
     <div class="notice" data-remote hidden>다른 사람이 과목 변경 ${withRequests ? "신청이나 설정" : "설정"}을 바꿨습니다. <button class="btn btn-line btn-sm" type="button" data-refresh>최신으로 다시 보기</button></div>
     ${!asHr ? `<div class="notice" data-gatebar hidden></div>` : ""}
-    ${page === "settings" ? `<section class="card" data-gate style="margin:0 0 var(--s4)">
-      <div class="card-head"><h2>학생 페이지</h2><span class="muted" style="font-size:13px" data-gatenow></span></div>
-      <div class="card-body">
-        <div style="display:flex;gap:var(--s2);flex-wrap:wrap;margin-bottom:var(--s2)">
-          ${Object.keys(GATE_LABEL).map((g) => `<button type="button" class="btn btn-line btn-sm" data-gatepick="${g}">${GATE_LABEL[g]}</button>`).join("")}
-        </div>
-        <p class="muted" style="margin:0 0 var(--s3);font-size:13px" data-gatehelp></p>
-        <label style="display:block;font-size:13px;font-weight:700;margin-bottom:var(--s1)">학생에게 보일 안내 문구 <span class="muted" style="font-weight:400">(보기만·닫기일 때, 비우면 기본 문구)</span></label>
-        <textarea class="input" rows="2" style="width:100%;resize:vertical" data-gatemsg></textarea>
-        <div style="display:flex;justify-content:flex-end;gap:var(--s2);margin-top:var(--s3)"><button type="button" class="btn btn-brand btn-sm" data-gatesave>저장</button></div>
-      </div></section>` : ""}
     ${asHr && hrIds.length > 1 ? `<label class="muted" style="display:inline-flex;gap:var(--s2);align-items:center;margin:0 0 var(--s3);font-size:13px">담당<select data-hrpick class="input" style="width:auto"></select></label>` : ""}
     <p class="muted" data-stinfo style="margin:0 0 var(--s3);font-size:13px"></p>
     <div data-host></div>`;
@@ -193,7 +182,7 @@ export async function mount(el, ctx, page = "settings") {
       root: shadow, role: asHr ? hr : "admin",
       staffName: asHr || SHARED_ACCOUNTS.includes(me) ? "" : (String(staff?.name || "").trim() || me), tab: page === "process" || asHr ? "pending" : page,
       getData: () => store.getData(),
-      saveData: (d) => { store.saveData(d); },
+      saveData: (d) => { Promise.resolve(store.saveData(d)).then(() => paintGateBarRef?.()); },
       emptyData: () => store.getData(),
       icons: () => iconsIn(shadow),
     });
@@ -211,39 +200,14 @@ export async function mount(el, ctx, page = "settings") {
   start(cur);
   void info; paintInfo();
 
-  // 학생 페이지 스위치: 처리·설정 위에 지금 상태 안내, 설정에는 바꾸는 카드
+  // 학생 페이지 스위치: 처리·설정 위에 지금 상태 안내 (바꾸는 곳은 설정 › 기능 켜고 끄기)
   const paintGateBar = paintGateBarRef = () => {
     const bar = el.querySelector("[data-gatebar]"); if (!bar) return;
     const g = store.gateInfo().gate;
     bar.hidden = g === "open";
-    bar.innerHTML = g === "open" ? "" : `학생 페이지가 <b>${GATE_LABEL[g]}</b> 상태입니다. ${GATE_HELP[g]}${page !== "settings" ? " (과목 변경 › 설정에서 바꿀 수 있습니다)" : ""}`;
+    bar.innerHTML = g === "open" ? "" : `학생 페이지가 <b>${GATE_LABEL[g]}</b> 상태입니다. ${GATE_HELP[g]} (과목 변경 › 설정 › 기능 켜고 끄기에서 바꿀 수 있습니다)`;
   };
-  const card = el.querySelector("[data-gate]");
-  let pick = store.gateInfo().gate;
-  const paintCard = () => {
-    if (!card) return;
-    const now = store.gateInfo();
-    card.querySelector("[data-gatenow]").textContent = `지금: ${GATE_LABEL[now.gate]}`;
-    card.querySelectorAll("[data-gatepick]").forEach((b) => { const on = b.dataset.gatepick === pick; b.classList.toggle("btn-brand", on); b.classList.toggle("btn-line", !on); b.setAttribute("aria-pressed", on); });
-    card.querySelector("[data-gatehelp]").textContent = GATE_HELP[pick];
-    const ta = card.querySelector("[data-gatemsg]");
-    ta.placeholder = GATE_DEFAULT_MSG[pick] || GATE_DEFAULT_MSG.closed;
-    ta.disabled = pick === "open";
-  };
-  if (card) {
-    card.querySelector("[data-gatemsg]").value = store.gateInfo().msg;
-    card.querySelectorAll("[data-gatepick]").forEach((b) => { b.onclick = () => { pick = b.dataset.gatepick; paintCard(); }; });
-    card.querySelector("[data-gatesave]").onclick = async () => {
-      const btn = card.querySelector("[data-gatesave]"); btn.disabled = true;
-      const d = store.getData();
-      d.settings.studentGate = pick;
-      d.settings.gateMsg = card.querySelector("[data-gatemsg]").value.trim();
-      const r = await store.saveData(d);
-      btn.disabled = false;
-      if (!r?.error) { paintCard(); paintGateBar(); engine?.reload(); const t = card.querySelector("[data-gatenow]"); t.textContent = `지금: ${GATE_LABEL[store.gateInfo().gate]} · 저장했습니다`; }
-    };
-  }
-  paintCard(); paintGateBar();
+  paintGateBar();
   el.querySelector("[data-refresh]").onclick = () => { el.querySelector("[data-remote]").hidden = true; engine.reload(); };
   }
 }
