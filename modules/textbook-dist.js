@@ -163,6 +163,7 @@ export async function mount(el, ctx) {
           <button type="button" data-sub="log">입출고 기록</button>
         </div>
         <span class="muted td-helper" data-helper>과목 변경 수집 상태 확인 중…</span>
+        <label class="muted" style="font-size:13px" title="평소엔 오늘. 테스트할 때 지난 날짜를 고르면 그날 과목 변경으로 찾습니다">변경 기준일 <input type="date" data-ch-day style="font-size:13px"></label>
         <span style="flex:1"></span>
         <span class="muted" style="font-size:13px" data-today-out></span>
       </div>
@@ -657,12 +658,13 @@ export async function mount(el, ctx) {
   // ── 지급: 학번 스캔 → (바코드 PC 수집기가 올린) 오늘 과목 변경 기록 → 선생님 카드 → 교재 지급 ──
   //   과목 변경 기록: subject_changes (1분마다 DSA '금일 수정 이력'을 읽어 올림) · 이름·반: 정규 마스터(너구리굴 nameRoster)
   let curStudent = { 학번: "", 이름: "" }, cardTeachers = [], openCards = new Set();
-  let changes = [], syncMeta = null, roster = null, rosterLoading = false;
+  let changes = [], syncMeta = null, metaErr = "", roster = null, rosterLoading = false;
   const todayStr = () => ymdOf(new Date());
-  let chDay = todayStr(), unsubCh = null;
+  let chDay = todayStr(), unsubCh = null, chPinned = false;   // chPinned: 지난 날짜를 직접 고른 상태(테스트)
   function listenChanges() {
     if (unsubCh) unsubCh();
-    chDay = todayStr();
+    if (!chPinned) chDay = todayStr();
+    const di = $("[data-ch-day]"); if (di) di.value = chDay;
     unsubCh = onSnapshot(query(collection(db, CHANGES), where("날짜", "==", chDay)), (snap) => {
       changes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       renderSyncState();
@@ -670,9 +672,13 @@ export async function mount(el, ctx) {
   }
   listenChanges();
   ctx.track(() => unsubCh && unsubCh());
-  const unsubMeta = onSnapshot(doc(db, ...CHANGES_META), (d) => { syncMeta = d.exists() ? d.data() : null; renderSyncState(); }, () => {});
+  const unsubMeta = onSnapshot(doc(db, ...CHANGES_META), (d) => { metaErr = ""; syncMeta = d.exists() ? d.data() : null; renderSyncState(); }, (e) => { metaErr = e.code || "오류"; renderSyncState(); });
   ctx.track(() => unsubMeta());
-  const syncTimer = setInterval(() => { if (todayStr() !== chDay) listenChanges(); renderSyncState(); }, 30000);
+  $("[data-ch-day]").addEventListener("change", (e) => {
+    const v = e.target.value || todayStr();
+    chPinned = v !== todayStr(); chDay = v; listenChanges();
+  });
+  const syncTimer = setInterval(() => { if (!chPinned && todayStr() !== chDay) listenChanges(); renderSyncState(); }, 30000);
   ctx.track(() => clearInterval(syncTimer));
   function renderSyncState() {
     const h = $("[data-helper]"); if (!h) return;
@@ -680,7 +686,10 @@ export async function mount(el, ctx) {
     const ageMin = last ? (Date.now() - last.getTime()) / 60000 : Infinity;
     const ok = last && ageMin < 3 && syncMeta.ok !== false;
     const hm = last ? `${String(last.getHours()).padStart(2, "0")}:${String(last.getMinutes()).padStart(2, "0")}` : "";
-    h.textContent = ok ? `과목 변경 수집 ${hm} 갱신 · 오늘 변경 ${changes.length}건`
+    const dayTxt = chPinned ? `${chDay.slice(5).replace("-", ".")} 변경` : "오늘 변경";
+    if (metaErr) { h.textContent = `수집 상태를 읽지 못했습니다 (${metaErr}) — 콘솔에 최신 보안 규칙(subject_changes)이 게시됐는지 확인하세요`; h.className = "muted td-helper off"; return; }
+    h.textContent = chPinned ? `[테스트] ${dayTxt} ${changes.length}건으로 찾는 중 — 날짜를 오늘로 돌려 놓으세요`
+      : ok ? `과목 변경 수집 ${hm} 갱신 · ${dayTxt} ${changes.length}건${syncMeta.rows != null ? ` (DSA 금일 수정 이력 ${syncMeta.rows}줄 중)` : ""}`
       : !last ? "과목 변경 수집기가 아직 실행된 적이 없습니다 — 바코드 PC에서 수집기를 켜 주세요 (선생님 직접 고르기는 가능)"
       : syncMeta.ok === false ? `과목 변경 수집 오류 (${hm}): ${syncMeta.err || ""} — 바코드 PC 수집기 창을 확인하세요`
       : `과목 변경 수집이 ${Math.round(ageMin)}분째 멈춰 있습니다 (마지막 ${hm}) — 바코드 PC 수집기를 확인하세요`;
@@ -711,9 +720,9 @@ export async function mount(el, ctx) {
     cardTeachers = [...bySlot.values()].filter((c) => c.선생님후).filter((c) => !seen.has(c.선생님후) && seen.add(c.선생님후))
       .map((c) => ({ 과목: c.과목후 || c.항목 || "", 선생님: c.선생님후 }));
     openCards = new Set(cardTeachers.length === 1 ? [cardTeachers[0].선생님] : []);
-    $("[data-scan-stat]").innerHTML = `학번 ${esc(v)}${st ? ` · ${esc(st.name)}${st.cls ? ` · ${esc(st.cls)}반` : ""}` : ""} · 오늘 변경 ${mine.length}건 → 받을 선생님 ${cardTeachers.length}명`
+    $("[data-scan-stat]").innerHTML = `학번 ${esc(v)}${st ? ` · ${esc(st.name)}${st.cls ? ` · ${esc(st.cls)}반` : ""}` : ""} · ${chPinned ? chDay.slice(5).replace("-", ".") : "오늘"} 변경 ${mine.length}건 → 받을 선생님 ${cardTeachers.length}명`
       + (cardTeachers.length ? "" : " — 바뀐 수업이 없습니다. 필요하면 선생님을 직접 고르세요.")
-      + (mine.length ? `<details style="margin-top:6px;text-align:left"><summary style="cursor:pointer">오늘 변경 내역 보기</summary>${mine.map((c) =>
+      + (mine.length ? `<details style="margin-top:6px;text-align:left"><summary style="cursor:pointer">변경 내역 보기</summary>${mine.map((c) =>
         `<div style="font-size:12px;margin-top:4px">${esc(String(c.수정일시).slice(11, 16))} · ${esc(c.원문)}${c.선생님후 ? ` <b>→ ${esc(c.선생님후)}</b>` : ""}</div>`).join("")}</details>` : "");
     renderGive();
   });
