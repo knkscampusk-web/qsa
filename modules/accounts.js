@@ -44,7 +44,7 @@ export async function mount(el, ctx) {
           <div class="acc-menus-head"><b>허용 메뉴</b><span class="muted" data-menus-hint>체크한 메뉴만 보이고 사용할 수 있습니다.</span></div>
           <div class="acc-checks" data-checks></div>
           <label class="acc-field" data-cls-wrap hidden style="margin-top:var(--s4);max-width:520px"><span>담당 반 (전입신고 담임) — 쉼표로 구분</span>
-            <input class="input" data-f="classes" placeholder="예: K1, K2" autocomplete="off"></label>
+            <input class="input" data-f="classes" placeholder="예: M1, M2 (생활반)" autocomplete="off"></label>
         </div>
 
         <div class="toolbar" style="margin:var(--s5) 0 0">
