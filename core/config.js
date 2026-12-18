@@ -77,13 +77,26 @@ export const linkedProjects = {
 // 권한: 메뉴 ID(또는 perm)가 계정의 menus 에 있어야 보입니다. adminOnly 는 관리자만.
 //       also: [다른 메뉴 ID] 가 있으면 그 권한으로도 들어올 수 있습니다.
 // 새 모듈을 이식하면 loader 를 채우고 ready:true 로 바꾸면 됩니다.
+// 전입신고 하위 화면은 모두 modules/transfer.js 하나에서 page 이름으로 나눠 그림
+const tfPage = (page) => () => import("../modules/transfer.js").then((m) => ({ mount: (el, ctx) => m.mount(el, ctx, page) }));
 export const menu = [
   { id: "home",        label: "홈",        icon: "house",              ready: true,  loader: () => import("../modules/home.js") },
   { group: "인원관리" },
   { id: "enroll",        label: "등록현황",        icon: "clipboard-list", ready: true, loader: () => import("../modules/enroll.js") },
   { id: "enroll-import", label: "등록현황 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, perm: "enroll", loader: () => import("../modules/enroll-import.js") },
   { id: "class-assign", label: "반배정",    icon: "shuffle",         ready: true, loader: () => import("../modules/class-assign.js") },
-  { id: "transfer",    label: "전입신고",  icon: "home",               ready: false },
+  // 전입신고: 'transfer' = 교무(전체 반·설정) / 'transfer-class' = 담임(계정의 담당 반만, 보안 규칙으로도 막음)
+  { label: "전입신고", icon: "home", children: [
+    { id: "transfer",          label: "현황판",         ready: true, also: ["transfer-class"], grantLabel: "전입신고 (교무: 전체 반·설정)", loader: tfPage("board") },
+    { id: "transfer-students", label: "학생 관리",      ready: true, perm: "transfer", also: ["transfer-class"], loader: tfPage("students") },
+    { id: "transfer-schedule", label: "전입신고 스케줄", ready: true, perm: "transfer", also: ["transfer-class"], loader: tfPage("schedule") },
+    { id: "transfer-suneung",  label: "수능 원서접수",  ready: true, perm: "transfer", also: ["transfer-class"], loader: tfPage("suneung") },
+    { id: "transfer-vehicle",  label: "원서접수 차량",  ready: true, perm: "transfer", also: ["transfer-class"], loader: tfPage("vehicle") },
+    { id: "transfer-docs",     label: "전입신고 서류",  ready: true, perm: "transfer", also: ["transfer-class"], loader: tfPage("docs") },
+    { id: "transfer-settings", label: "명단·반·서류 설정", ready: true, perm: "transfer", loader: tfPage("settings") },
+    // 계정 관리에서 고르는 '담임' 권한 (사이드바에는 안 나옴)
+    { id: "transfer-class",    label: "담임 (담당 반만)", ready: false, grantOnly: true, grantLabel: "전입신고 (담임: 담당 반만)" },
+  ] },
   { group: "수업운영" },
   { id: "seating",     label: "모의고사 좌석", icon: "armchair",           ready: true, loader: () => import("../modules/seat.js") },
   { id: "seat-import", label: "모의고사 좌석 원본 데이터 가져오기", icon: "download-cloud", ready: true, hidden: true, adminOnly: true, loader: () => import("../modules/seat-import.js") },
@@ -132,4 +145,7 @@ export function canSee(profile, item) {
 }
 
 // 계정 관리에서 체크박스로 줄 수 있는 메뉴 (홈·숨김·관리자 전용 제외, 준비 중 포함)
-export const grantableMenus = flatMenu.filter((m) => m.id !== "home" && !m.hidden && !m.adminOnly);
+//  · 같은 권한(perm)을 쓰는 하위 메뉴는 하나로 묶고, grantLabel 이 있으면 그 이름으로 보여 줌
+export const grantableMenus = flatMenu.filter((m) => m.id !== "home" && !m.hidden && !m.adminOnly)
+  .filter((m, i, arr) => arr.findIndex((x) => permOf(x) === permOf(m)) === i);
+export const grantLabelOf = (m) => m.grantLabel || (m.parent ? `${m.parent} › ${m.label}` : m.label);
