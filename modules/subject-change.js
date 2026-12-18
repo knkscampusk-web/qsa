@@ -13,6 +13,8 @@ import { createEngine } from "./subject-change/engine.js";
 import { ENGINE_CSS } from "./subject-change/engine-css.js";
 import { createStore } from "./subject-change/store.js";
 
+// 공용 계정: 여러 사람이 같이 쓰므로 처리할 때 담당자를 고름. 그 밖의 개인 계정은 로그인한 사람(sc_staff 의 name)으로 자동 기록
+const SHARED_ACCOUNTS = ["knkscampusk@gmail.com"];
 const XLSX_URL = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
 const DEFAULTS = {
   introMsg: "지금 열린 신청 기간에 맞춰 신청할 수 있습니다. 과목에 따라 담임 선생님 승인을 거쳐 행정실에서 승인하면 디멤버에 반영되고 이 화면에 결과가 표시됩니다.",
@@ -120,7 +122,8 @@ export async function mount(el, ctx, page = "settings") {
   try {
     await Promise.all([store.ready, store.loadStudents(), loadScript("XLSX", XLSX_URL).catch(() => {})]);
   } catch (e) {
-    note(`과목 변경 데이터를 읽지 못했습니다 (${esc(e.code || e.message)}).`, "notice-error");
+    const denied = e.code === "permission-denied" || /permission/i.test(e.message || "");
+    note(`${esc(e.message || e.code)}${denied ? "<br>과목 변경 프로젝트의 보안 규칙이 최신 버전인지(Firestore › 규칙 3번째 줄) 확인해 주세요." : ""}`, "notice-error");
     return;
   }
 
@@ -157,7 +160,8 @@ export async function mount(el, ctx, page = "settings") {
     host = fresh; shadow = host.attachShadow({ mode: "open" });
     shadow.innerHTML = `<style>${ENGINE_CSS}</style>${SHELL}`;
     engine = createEngine({
-      root: shadow, role: asHr ? hr : "admin", tab: page === "process" || asHr ? "pending" : page,
+      root: shadow, role: asHr ? hr : "admin",
+      staffName: asHr || SHARED_ACCOUNTS.includes(me) ? "" : (String(staff?.name || "").trim() || me), tab: page === "process" || asHr ? "pending" : page,
       getData: () => store.getData(),
       saveData: (d) => { store.saveData(d); },
       emptyData: () => store.getData(),
