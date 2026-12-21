@@ -80,8 +80,6 @@ nav button svg{ width:16px; height:16px; }
 .btn:hover{ background:#fff; border-color:var(--qline); }
 .btn.pri{ background:var(--teal); color:#fff; border-color:transparent; box-shadow:none; font-weight:700; }
 .btn.pri:hover{ background:var(--teal-d); }
-/* 매일 꼭 눌러야 하는 버튼 표시 */
-.btn .req{ margin-left:6px; padding:1px 6px; border-radius:999px; font-size:11px; font-weight:700; line-height:16px; background:rgba(255,255,255,.22); color:#fff; }
 
 /* 파일 놓는 칸 */
 .drop{ border-radius:12px; background:rgba(255,255,255,.45); font-size:14px; }
