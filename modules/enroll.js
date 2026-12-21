@@ -140,6 +140,7 @@ export async function mount(el, ctx) {
     db: ctx.db,
     fs: { doc, getDoc, setDoc, getDocs, collection, writeBatch, query, orderBy, startAt, endAt, documentId },
     gotoImport: () => { location.hash = "#enroll-import"; },
+    idToken: () => ctx.auth.currentUser.getIdToken(),   // 후속작업(학지실·대표님 시트) 요청용 — 너구리굴이 QSA 계정 권한 확인
   });
 
   async function enter(season) {
