@@ -2974,7 +2974,7 @@ function followBtnLabel(zero){
   const b=$R.getElementById('winFollowBtn'); if(!b) return;
   const after=!zero && !!(CFG.openWin && WINR && WINR.date>CFG.openWin);
   b.style.display=after?'none':'';
-  b.textContent= zero ? '대표님 시트 기입' : '학지실 명단 붙이기';
+  b.textContent= zero ? '일일통합현황 기입' : '전화명단 기입';
   b.title= zero ? '2027Zero U46:AE46 → 대표님 일일통합현황 그날 줄 퀘타 칸'
                : "접수대장 '학지실 전화명단' 오늘 환불·등록 → 학지실 전화작업 명단";
 }
@@ -2994,7 +2994,7 @@ async function followRun(btn, out){
       if(!confirm(`학지실 시트(${j.target.title})에 이어 붙입니다.\n환불 ${j.refund.add}명 · 등록 ${j.reg.add}명 (이미 있는 학생은 건너뜀)\n\n${list}${warn}\n\n진행할까요?`)){ out.textContent='취소했습니다.'; return; }
       btn.textContent='붙이는 중…';
       const r=await followCall({kind:'winter',write:true});
-      out.innerHTML=`✅ 학지실 명단 붙이기 완료 — 환불 ${r.refund.add}명${r.refundAt?` (${r.refundAt}행부터)`:''} · 등록 ${r.reg.add}명${r.regAt?` (${r.regAt}행부터)`:''}`+open(r.target);
+      out.innerHTML=`✅ 전화명단 기입 완료 — 환불 ${r.refund.add}명${r.refundAt?` (${r.refundAt}행부터)`:''} · 등록 ${r.reg.add}명${r.regAt?` (${r.regAt}행부터)`:''}`+open(r.target);
     }else{
       const j=await followCall({kind:'zero',date});
       if(j.noRow){ out.innerHTML=red(`대표님 시트에 ${j.noRow} 날짜 줄이 아직 없습니다. 줄이 생기면 다시 눌러 주세요 (줄은 QSA가 만들지 않음).`)+open(j.target); return; }
@@ -3006,7 +3006,7 @@ async function followRun(btn, out){
       btn.textContent='입력 중…';
       const r=await followCall({kind:'zero',date,write:true,overwrite:!!j.conflict});
       if(r.needOverwrite){ out.innerHTML=red('그 사이 대표님 시트 값이 바뀌었습니다. 다시 눌러 확인해 주세요.'); return; }
-      out.innerHTML=`✅ 대표님 시트 ${_fe(r.rowLabel)} 줄 퀘타 칸 입력 완료`+open(r.target);
+      out.innerHTML=`✅ 일일통합현황 ${_fe(r.rowLabel)} 줄 퀘타 칸 기입 완료`+open(r.target);
     }
   }catch(e){ out.innerHTML=red(e.message||e); }
   finally{ btn.disabled=false; btn.textContent=label; }
