@@ -17,15 +17,17 @@ export const LINKS = [
   },
   {
     key: "classMasterWinter",
+    master: "winter",
     label: "윈터 마스터 · Apps Script (반배정 윈터스쿨)",
-    hint: "윈터 마스터 시트에 같은 Apps Script(cert_roster.gs)를 붙여 배포한 주소입니다.",
+    hint: "너구리굴(QSA-master) 웹 앱 주소 — 정규 마스터 칸과 같은 주소를 넣으면 됩니다. 윈터 마스터 시트는 QSA-master 의 QSA_MASTERS.winter 에 적혀 있습니다.",
     test: true,
     action: "classCounts",
   },
   {
     key: "classMasterZero",
+    master: "zero",
     label: "시즌제로 마스터 · Apps Script (반배정 시즌제로)",
-    hint: "시즌제로 마스터 시트에 같은 Apps Script(cert_roster.gs)를 붙여 배포한 주소입니다.",
+    hint: "너구리굴(QSA-master) 웹 앱 주소 — 정규 마스터 칸과 같은 주소를 넣으면 됩니다. 시즌제로 마스터 시트는 QSA-master 의 QSA_MASTERS.zero 에 적혀 있습니다.",
     test: true,
     action: "classCounts",
   },
@@ -119,7 +121,7 @@ export async function mount(el, ctx) {
       say("연결 확인 중…");
       try {
         const idToken = await auth.currentUser.getIdToken();
-        const res = await fetch(url, { method: "POST", body: JSON.stringify({ idToken, action: item.action || undefined }) });
+        const res = await fetch(url, { method: "POST", body: JSON.stringify({ idToken, action: item.action || undefined, master: item.master || undefined }) });
         const d = await res.json();
         if (!d.ok) throw new Error(d.error || "응답 오류");
         if (Array.isArray(d.classes)) {
