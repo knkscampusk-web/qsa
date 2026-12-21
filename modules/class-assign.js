@@ -436,7 +436,7 @@ export async function mount(el, ctx) {
       const url = await getLink(db, key).catch(() => "");
       if (!url) throw new Error(`${label} 주소가 없습니다. 관리자가 '설정 › 연결 설정'에서 입력해야 합니다.`);
       const idToken = await ctx.auth.currentUser.getIdToken();
-      const d = await (await fetch(url, { method: "POST", body: JSON.stringify({ idToken, action: "classCounts" }) })).json();
+      const d = await (await fetch(url, { method: "POST", body: JSON.stringify({ idToken, action: "classCounts", master: kind }) })   // 너구리굴은 master 로 윈터·시즌제로·정규 마스터를 고름).json();
       if (!d.ok) throw new Error(d.error || "불러오지 못했습니다");
       const known = d.classes.filter((c) => E.HOMEROOM_KS[c.cls]);
       const unknown = d.classes.filter((c) => !E.HOMEROOM_KS[c.cls]).map((c) => c.cls);
