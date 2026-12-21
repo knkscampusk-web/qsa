@@ -664,6 +664,7 @@ if(_winDashWrite) _winDashWrite.onclick=async()=>{
     out.innerHTML=`✅ ${j.sheet} 기입 완료 — ${j.written.join(', ')}` +
       (r.ok ? `<br>📄 ${r.sheet} 로 ${r.date} ${r.kind} ${r.rows}행 이관 (${r.at}행부터)`
             : `<br><span style="color:var(--red)">📄 로데이터 이관 안 됨 — ${r.msg||'사유 불명'}</span>`);
+    if(!after) followCard('winter', WINR.date, out);   // 개강 전까지만: 학지실 전화작업 명단
   }catch(e){
     out.innerHTML=`<span style="color:var(--red);white-space:pre-wrap">⚠ ${e.message||e}</span>`;
   }finally{ _winDashWrite.disabled=false; }
@@ -2956,6 +2957,82 @@ async function zeroSave(out, btn){
   catch(e){ out.innerHTML=`<span style="color:var(--red)">⚠ 저장 실패: ${e.message||e}</span>`; }
   finally{ btn.disabled=false; }
 }
+// ── 등록 후속작업 카드 ──
+// 등록현황 기입이 끝나면 바로 아래에 뜸. 읽기(미리보기)는 자동, 남의 시트에 쓰는 건 버튼을 누를 때만.
+//  윈터: 접수대장 '학지실 전화명단' 오늘 줄 → 학지실 시트 / 시즌제로: 2027Zero U46:AE46 → 대표님 시트 그날 줄 '퀘타' 칸
+const _fe=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function followCall(payload){
+  const idToken=await __QSA.idToken();
+  const res=await fetch(GS_URL,{method:'POST',body:JSON.stringify(Object.assign({ idToken, action:'followUp' },payload))});
+  let j; try{ j=await res.json(); }catch(e){ throw new Error('너구리굴 응답을 읽지 못했습니다 — 새 버전으로 배포됐는지 확인해 주세요'); }
+  if(!j.ok) throw new Error(j.error||'실패');
+  return j;
+}
+function followCard(kind, date, out){
+  let box=$R.getElementById('followBox');
+  if(!box){ box=document.createElement('div'); box.id='followBox'; out.after(box); }
+  box.style.cssText='margin-top:14px;padding:14px 16px;border:1px solid var(--qline,#ddd);border-left:4px solid var(--teal);border-radius:12px;background:rgba(255,255,255,.72)';
+  const title= kind==='winter' ? '후속작업 · 학지실 전화작업 명단' : '후속작업 · 대표님 일일통합현황';
+  const head=`<div style="font-weight:700;margin-bottom:6px">📌 ${title}</div>`;
+  box.innerHTML=head+'<div class="note">확인하는 중…</div>';
+  const btn=(id,label,pri)=>`<button class="btn${pri?' pri':''}" data-f="${id}" style="margin:8px 6px 0 0">${label}</button>`;
+  const link=t=>`<a class="btn" href="${_fe(t.url)}" target="_blank" rel="noopener" style="margin:8px 6px 0 0;display:inline-flex;align-items:center;text-decoration:none">시트 열기</a>`;
+  const fail=e=>{ box.innerHTML=head+`<div style="color:var(--red);white-space:pre-wrap">⚠ ${_fe(e.message||e)}</div>`+btn('retry','다시 확인'); box.querySelector('[data-f=retry]').onclick=()=>followCard(kind,date,out); };
+  const copy=async(txt,msg)=>{ try{ await navigator.clipboard.writeText(txt); toast('✅ '+msg); }catch(e){ toast('⚠ 복사 실패 — 시트를 열어 직접 옮겨 주세요'); } };
+
+  if(kind==='winter'){
+    const render=j=>{
+      const today=new Date(Date.now()+9*3600e3).toISOString().slice(5,10).replace('-','/').replace(/^0/,'').replace(/\/0/,'/');
+      const stale=String(j.srcDate||'').replace(/\s/g,'')!==today && String(j.srcDate||'')!=='';
+      const n=j.rows.length;
+      const tbl=n?`<div class="tablewrap" style="margin-top:8px;max-height:220px;overflow:auto"><table class="tbl"><thead><tr><th>구분</th><th>학년</th><th>성별</th><th>성명</th><th>수험번호</th><th>처리일</th></tr></thead><tbody>${
+        j.rows.map(r=>`<tr><td>${_fe(r[0])}</td><td>${_fe(r[1])}</td><td>${_fe(r[3])}</td><td>${_fe(r[4])}</td><td class="mono">${_fe(r[7])}</td><td class="mono">${_fe(r[13])}</td></tr>`).join('')}</tbody></table></div>`:'';
+      box.innerHTML=head+`<div class="note">접수대장 '학지실 전화명단'(${_fe(j.srcDate)}) → <b>${_fe(j.target.title)}</b> · ${_fe(j.target.tab)}<br>
+        환불 ${j.refund.total}명 중 새로 붙일 <b>${j.refund.add}명</b> · 등록 ${j.reg.total}명 중 새로 붙일 <b>${j.reg.add}명</b>${n?'':' — 붙일 학생이 없습니다 (이미 붙어 있거나 오늘 환불·등록 없음)'}</div>`
+        +(stale?`<div style="color:var(--red);margin-top:4px">⚠ 학지실 전화명단 날짜(${_fe(j.srcDate)})가 오늘이 아닙니다. 시트의 B1 날짜를 확인해 주세요.</div>`:'')
+        +tbl+(n?btn('write','학지실 시트에 붙이기',true)+btn('copy','명단 복사'):'')+link(j.target)+btn('done','확인 완료');
+      const w=box.querySelector('[data-f=write]');
+      if(w) w.onclick=async()=>{
+        if(!confirm(`학지실 시트(${j.target.title})에 환불 ${j.refund.add}명 · 등록 ${j.reg.add}명을 이어 붙입니다.\n이미 붙은 학생은 건너뜁니다. 진행할까요?`)) return;
+        w.disabled=true; w.textContent='붙이는 중…';
+        try{ const r=await followCall({kind:'winter',write:true});
+          box.innerHTML=head+`<div>✅ 붙이기 완료 — 환불 ${r.refund.add}명${r.refundAt?` (${r.refundAt}행부터)`:''} · 등록 ${r.reg.add}명${r.regAt?` (${r.regAt}행부터)`:''}</div>`+link(r.target);
+        }catch(e){ fail(e); }
+      };
+      const c=box.querySelector('[data-f=copy]');
+      if(c) c.onclick=()=>copy(j.rows.map(r=>r.slice(1).join('\t')).join('\n'),`${n}명 복사됨 — 환불/등록 구역을 나눠 붙여 주세요`);
+      box.querySelector('[data-f=done]').onclick=()=>{ box.remove(); };
+    };
+    followCall({kind:'winter'}).then(render).catch(fail);
+  }else{
+    const render=j=>{
+      const show=v=>v===''||v==null?'<span class="muted">·</span>':_fe(v);
+      const rows=j.labels.map((l,k)=>{ const c=j.cur?j.cur[k]:'', n=j.next[k]; const diff=String(c).trim()!==''&&String(c).replace(/\s/g,'')!==String(n).replace(/\s/g,'');
+        return `<tr><td>${_fe(l)}</td><td class="mono">${show(c)}</td><td class="mono"${diff?' style="color:var(--red);font-weight:700"':''}>${show(n)}</td></tr>`; }).join('');
+      const tbl=`<div class="tablewrap" style="margin-top:8px"><table class="tbl"><thead><tr><th>퀘타 칸</th><th>지금 대표님 시트</th><th>넣을 값 (2027Zero)</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      let msg;
+      if(j.noRow) msg=`<div style="color:var(--red)">⚠ 대표님 시트에 <b>${_fe(j.noRow)}</b> 날짜 줄이 아직 없습니다. 날짜 줄이 생기면 '다시 확인'을 눌러 주세요. (줄은 QSA가 만들지 않습니다)</div>`;
+      else if(j.same) msg=`<div>✅ 대표님 시트 ${_fe(j.rowLabel)} 줄에 이미 같은 값이 들어가 있습니다.</div>`;
+      else msg=`<div class="note">2027Zero U46:AE46 → <b>${_fe(j.target.title)}</b> · ${_fe(j.target.tab)} · <b>${_fe(j.rowLabel)}</b> 줄 퀘타 칸${j.conflict?'<br><span style="color:var(--red)">⚠ 이미 다른 값이 있는 칸이 있습니다(빨간 글씨). 넣으면 덮어씁니다.</span>':''}</div>`;
+      box.innerHTML=head+msg+tbl+((j.noRow||j.same)?'':btn('write',j.conflict?'덮어써서 입력':'대표님 시트에 입력',true))
+        +btn('copy','11칸 복사')+link(j.target)+(j.noRow?btn('retry','다시 확인'):'')+btn('done','확인 완료');
+      const w=box.querySelector('[data-f=write]');
+      if(w) w.onclick=async()=>{
+        if(!confirm(`대표님 시트 ${j.rowLabel} 줄 퀘타 칸 11개에 2027Zero 값을 넣습니다.${j.conflict?'\n이미 있는 값을 덮어씁니다.':''}\n진행할까요?`)) return;
+        w.disabled=true; w.textContent='입력 중…';
+        try{ const r=await followCall({kind:'zero',date,write:true,overwrite:!!j.conflict});
+          if(r.needOverwrite){ toast('그 사이 값이 바뀌었습니다 — 다시 확인해 주세요'); return render(r); }
+          box.innerHTML=head+`<div>✅ 대표님 시트 ${_fe(r.rowLabel)} 줄 퀘타 칸 입력 완료</div>`+link(r.target);
+        }catch(e){ fail(e); }
+      };
+      box.querySelector('[data-f=copy]').onclick=()=>copy(j.next.join('\t'),'11칸 복사됨 — 대표님 시트 그날 줄 퀘타 첫 칸(윈터 등록 남)에 붙여 주세요');
+      const rt=box.querySelector('[data-f=retry]'); if(rt) rt.onclick=()=>followCard(kind,date,out);
+      box.querySelector('[data-f=done]').onclick=()=>{ box.remove(); };
+    };
+    followCall({kind:'zero',date}).then(render).catch(fail);
+  }
+}
+
 async function zeroWrite(out, btn){
   if(!confirm(`${WINR.date} 집계를 ${ZERO_TABS.reportTab} 시트에 기입하고 ${ZERO_TABS.rawTab}에 그날 줄을 추가합니다.\n같은 날짜는 두 번 기입되지 않습니다. 진행할까요?`)) return;
   btn.disabled=true; out.textContent='기입 중…';
@@ -2973,6 +3050,7 @@ async function zeroWrite(out, btn){
       + `<br>📄 ${j.rawTab}에 ${j.rawRows}줄 추가`
       + (j.missing&&j.missing.length?`<br><span style="color:var(--red)">못 찾은 행: ${j.missing.join(', ')}</span>`:'')
       + `<br>이어서 <b>현황 저장(공유)</b>을 눌러야 다음날 전일값으로 이어집니다.`;
+    followCard('zero', WINR.date, out);   // 대표님 일일통합현황
   }catch(e){ out.innerHTML=`<span style="color:var(--red);white-space:pre-wrap">⚠ ${e.message||e}</span>`; }
   finally{ btn.disabled=false; }
 }
