@@ -353,7 +353,7 @@ export async function mount(el, ctx, page = "board") {
       let n = 0;
       const chips = items.map((x) => { if (!canCount(x.cls)) return `<span class="badge">${esc(x.cls)}</span>`; const c = doneCount(x.cls, x.round); n += c; return `<span class="badge">${esc(x.cls)} <span style="font-weight:400;margin-left:4px">${c}명</span></span>`; }).join(" ");
       sum += n;
-      return `<tr><td><b>${fmtDate(d)}</b></td><td class="left">${chips}</td><td><span class="badge tf-gold">${esc([...new Set(items.map((x) => x.round))].join(", "))}</span></td><td><b style="color:var(--teal-ink)">${n}명</b></td><td>${stBadge(schStatus(items[0]))}</td></tr>`;
+      return `<tr><td><b>${fmtDate(d)}</b></td><td class="left">${chips}</td><td><span class="badge tf-gold">${esc([...new Set(items.map((x) => x.round))].join(", "))}</span></td><td>${items.some((x) => canCount(x.cls)) ? `<b style="color:var(--teal-ink)">${n}명</b>` : `<span class="muted">–</span>`}</td><td>${stBadge(schStatus(items[0]))}</td></tr>`;
     }).join("");
     const indiv = students().filter((s) => !isOut(s) && rec(s.id).round === "개별완료").length;
     return `<div class="table-wrap"><table class="table"><thead><tr><th>날짜</th><th class="left">반 (전입신고서·신분증 ✓✓ 인원)</th><th>회차</th><th>합계</th><th>상태</th></tr></thead>
@@ -361,7 +361,22 @@ export async function mount(el, ctx, page = "board") {
       ${staff ? "" : `<p class="muted" style="font-size:12px;margin-top:var(--s2)">인원은 담당 반만 보입니다.</p>`}`;
   }
   PAGES.schedule = () => {
-    if (!staff) { body.innerHTML = `<section class="card"><div class="card-head"><h2>날짜별 전입신고 일정</h2></div><div class="card-body">${dateTable()}</div></section>`; return; }
+    if (!staff) {
+      // 담임: 모든 반 회차를 읽기 전용으로 (수정·삭제·자동 편성은 교무만). 인원은 담당 반만 셀 수 있음(보안 규칙)
+      const all = [...new Set([...Object.keys(S.meta.classes || {}), ...S.schedules.map((x) => x.cls).filter(Boolean)])]
+        .sort((a, b) => (myClasses.includes(b) - myClasses.includes(a)) || byKo(a, b));
+      body.innerHTML = `
+        <section class="card"><div class="card-head"><h2>반별 회차</h2><span class="muted" style="font-size:12px">모든 반 일정 · 우리 반은 초록 테두리</span></div>
+          <div class="card-body">${all.length ? `<div class="tf-sch">${all.map((cls) => {
+            const rs = S.schedules.filter((x) => x.cls === cls).sort((a, b) => byKo(a.date, b.date));
+            const mine = myClasses.includes(cls);
+            return `<div${mine ? ' style="border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal)"' : ""}><div style="display:flex;justify-content:space-between;align-items:center"><b>${esc(cls)}반${mine ? ' <span class="badge done">우리 반</span>' : ""}</b><span class="muted" style="font-size:12px">${esc(clsInfo(cls).teacher || "")}</span></div>
+              ${rs.length ? rs.map((x) => `<div class="tf-sch-row"><span class="badge tf-gold">${esc(x.round)}</span><b>${fmtDate(x.date)}</b>${stBadge(x.statusOverride || schStatus(x))}${mine ? ` <span class="muted" style="font-size:12px">서류 ✓✓ ${doneCount(cls, x.round)}명</span>` : ""}</div>`).join("")
+                : `<div class="tf-sch-row muted">등록된 일정이 없습니다.</div>`}</div>`;
+          }).join("")}</div>` : `<p class="muted">등록된 일정이 없습니다.</p>`}</div></section>
+        <section class="card"><div class="card-head"><h2>날짜별 일정</h2></div><div class="card-body">${dateTable()}</div></section>`;
+      return;
+    }
     if (!classList().length) { body.innerHTML = noRoster(); return; }
     body.innerHTML = `
       <section class="card"><div class="card-head"><h2>반별 회차</h2>
