@@ -185,7 +185,9 @@ export async function mount(el, ctx) {
     <section class="card" data-panel="student" data-subp="stock" hidden>
       <div class="card-head"><h2>재고 관리</h2><span class="muted" data-inv-count></span></div>
       <div class="card-body">
-        <p class="muted" style="font-size:13px;line-height:1.7">입고 확인된 교재마다 <b>현재 재고 = 입고합 − 지급합</b>입니다. 들어온 수량은 [+입고]로 기록하세요. 파피 수량은 참고용입니다.<br>
+        <p class="muted" style="font-size:13px;line-height:1.7">입고 확인된 교재마다 <b>현재 재고 = 입고합 − 지급합</b>입니다.
+          <b>입고합</b> = 입고확인 수량 + [+입고]·재고조사 보정 · <b>지급합</b> = 반별 배부 수량 + 학생 지급 (숫자에 마우스를 올리면 내역이 보입니다).<br>
+          입고확인 뒤에 따로 더 들어온 수량만 [+입고]로 기록하세요.<br>
           재고조사 때는 양식을 내려받아 <b>현재 남은 수량</b>을 적어 올리면, 차이만큼 '재고조사 보정' 입고 기록이 남아 현재고가 엑셀 값으로 맞춰집니다.</p>
         <div class="filters" style="margin-top:var(--s3)">
           <input class="input" data-inv-q placeholder="교재명·선생님·반 검색" style="flex:1;min-width:220px">
@@ -194,7 +196,7 @@ export async function mount(el, ctx) {
         </div>
         <div data-upl style="margin-top:var(--s2);font-size:13px"></div>
         <div class="table-wrap" style="margin-top:var(--s3);max-height:60vh;overflow:auto">
-          <table class="table"><thead><tr><th>선생님</th><th class="left">교재명</th><th>반</th><th>사용기한</th><th>파피</th><th>입고합</th><th>지급합</th><th>현재</th><th></th></tr></thead><tbody data-inv-rows></tbody></table>
+          <table class="table"><thead><tr><th>ID</th><th>선생님</th><th class="left">교재명</th><th>반</th><th>사용기한</th><th>입고 수량</th><th>입고합</th><th>지급합</th><th>현재</th><th></th></tr></thead><tbody data-inv-rows></tbody></table>
         </div>
       </div>
     </section>
@@ -632,14 +634,23 @@ export async function mount(el, ctx) {
     catch (er) { msg(`삭제하지 못했습니다 (${er.code || er.message}). 본인이 남긴 기록만 지울 수 있습니다.`, true); }
   });
 
-  // ── 재고 계산 (invId 별 입고합 − 지급합) ──
+  // ── 재고 계산 (교재·반별 입고합 − 지급합) ──
+  //   입고합 = 입고확인 수량(입고확인 페이지, 실입고수량 우선) + [+입고]·재고조사 보정 기록
+  //   지급합 = 반별 배부 수량(배부완료면 배부수량, 없으면 입고 수량 전부 / 배부 전이라도 배부수량을 적었으면 그 수) + 학생 지급 기록
+  //   → 예: 입고 190부 중 반별 배부수량 150부로 조정하면 학생별 배부 재고는 40부부터
+  const classOut = (b) => b.배부완료 ? (b.배부수량 ?? inQty(b)) : (b.배부수량 != null && b.배부수량 !== "" ? Number(b.배부수량) || 0 : 0);
   function stockMap() {
     const m = new Map();
+    for (const b of all) {
+      if (!b.입고확인) continue;
+      const base = inQty(b), co = Number(classOut(b)) || 0;
+      m.set(String(b.id), { in: base, out: co, inBase: base, classOut: co, inLog: 0, outLog: 0 });
+    }
     for (const l of logs) {
       const k = String(l.invId || ""); if (!k) continue;
-      const x = m.get(k) || { in: 0, out: 0 };
-      if (l.type === "in") x.in += Number(l.수량) || 0;
-      if (l.type === "out") x.out += Number(l.수량) || 0;
+      const x = m.get(k) || { in: 0, out: 0, inBase: 0, classOut: 0, inLog: 0, outLog: 0 };
+      if (l.type === "in") { x.in += Number(l.수량) || 0; x.inLog += Number(l.수량) || 0; }
+      if (l.type === "out") { x.out += Number(l.수량) || 0; x.outLog += Number(l.수량) || 0; }
       m.set(k, x);
     }
     return m;
@@ -787,11 +798,11 @@ export async function mount(el, ctx) {
       .sort((a, b) => String(a.강사 || "").localeCompare(String(b.강사 || ""), "ko") || cleanTitle(a.신청제목).localeCompare(cleanTitle(b.신청제목), "ko"));
     $("[data-inv-count]").textContent = `${confirmed().length}종`;
     $("[data-inv-rows]").innerHTML = list.slice(0, 1500).map((b) => {
-      const x = sm.get(b.id) || { in: 0, out: 0 }, cur = x.in - x.out;
-      return `<tr><td>${esc(b.강사 || "")}</td><td class="left">${esc(cleanTitle(b.신청제목))}</td><td>${esc(b.반이름 || b.반코드 || "")}</td><td>${dueBadge(b.교재사용기한)}</td>
-        <td>${inQty(b)}</td><td>${x.in}</td><td>${x.out}</td><td style="font-weight:800;color:${cur <= 0 ? "var(--danger)" : "var(--teal-ink)"}">${cur}</td>
+      const x = sm.get(b.id) || { in: 0, out: 0, inBase: 0, classOut: 0, inLog: 0, outLog: 0 }, cur = x.in - x.out;
+      return `<tr><td class="mono">${esc(b.신청ID || String(b.id).split("_")[0])}</td><td>${esc(b.강사 || "")}</td><td class="left">${esc(cleanTitle(b.신청제목))}</td><td>${esc(b.반이름 || b.반코드 || "")}</td><td>${dueBadge(b.교재사용기한)}</td>
+        <td>${inQty(b)}</td><td title="입고확인 ${x.inBase} + 추가입고·보정 ${x.inLog}">${x.in}</td><td title="반별 배부 ${x.classOut} + 학생 지급 ${x.outLog}">${x.out}</td><td style="font-weight:800;color:${cur <= 0 ? "var(--danger)" : "var(--teal-ink)"}">${cur}</td>
         <td><button class="btn btn-line" type="button" data-instk="${esc(b.id)}">+입고</button></td></tr>`;
-    }).join("") || `<tr><td colspan="9" class="muted" style="padding:var(--s6)">입고 확인된 교재가 없습니다</td></tr>`;
+    }).join("") || `<tr><td colspan="10" class="muted" style="padding:var(--s6)">입고 확인된 교재가 없습니다</td></tr>`;
   }
   $("[data-inv-rows]").addEventListener("click", async (e) => {
     const bt = e.target.closest("[data-instk]"); if (!bt) return;
