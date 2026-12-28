@@ -383,9 +383,10 @@ export async function mount(el, ctx) {
   });
 
   // ── 인수증 ──
-  $("[data-rcpt-date]").addEventListener("change", renderReceipt);
-  $("[data-rcpt-today]").addEventListener("click", () => { $("[data-rcpt-date]").value = todayYMD; renderReceipt(); });
-  $("[data-rcpt-all]").addEventListener("click", () => { $("[data-rcpt-date]").value = ""; renderReceipt(); });
+  // 날짜를 바꾸면 수기 입력 칸도 그 날짜 것으로 바뀜(없으면 빈 칸)
+  $("[data-rcpt-date]").addEventListener("change", applyManual);
+  $("[data-rcpt-today]").addEventListener("click", () => { $("[data-rcpt-date]").value = todayYMD; applyManual(); });
+  $("[data-rcpt-all]").addEventListener("click", () => { $("[data-rcpt-date]").value = ""; applyManual(); });
 
   function receiptList() {
     const f = $("[data-rcpt-date]").value;
@@ -398,24 +399,32 @@ export async function mount(el, ctx) {
   }
   function renderReceipt() {
     const list = receiptList();
-    const nMan = manual.filter((m) => m.교재명).length;
-    $("[data-rcpt-count]").textContent = `${list.length + nMan}건`;
-    $("[data-rcpt-rows]").innerHTML = list.length ? list.map((b, i) => {
+    const man = manual.filter((m) => m.교재명);
+    $("[data-rcpt-count]").textContent = `${list.length + man.length}건`;
+    // 저장한 수기 교재도 그 날짜 목록에 함께 표시
+    const manRows = man.map((m, i) => `<tr><td>${list.length + i + 1}</td><td><span class="badge">수기</span></td><td class="left"><b>${esc(m.교재명)}</b>${!$("[data-rcpt-date]").value && m.날짜 ? ` <span class="muted" style="font-size:12px">${esc(m.날짜.slice(5).replace("-", "/"))}</span>` : ""}</td><td>${esc(m.강사 || "")}</td><td>${m.수량 || ""}</td><td>${m.묶음수 ? m.묶음수 + "묶음" : "—"}</td><td class="left">${esc(m.비고 || "")}</td></tr>`).join("");
+    $("[data-rcpt-rows]").innerHTML = (list.length || man.length) ? list.map((b, i) => {
       const qty = Number(b.수량) || 0, bn = bundlesOf(qty, Number(b.권당페이지수) || 0);
       return `<tr><td>${i + 1}</td><td>${esc(b.신청ID || b.id)}</td><td class="left"><b>${esc(b.신청제목 || "")}</b></td><td>${esc(b.강사 || "")}</td><td>${qty}</td><td>${bn !== null ? bn + "묶음" : "—"}</td>
         <td class="left"><input class="tb-rcpt-note" data-rnote="${esc(b.id)}" value="${esc(b.비고 || "")}" placeholder="—"></td></tr>`;
-    }).join("") : `<tr><td colspan="7" class="muted" style="padding:var(--s8)">이 날짜에 입고 확인한 교재가 없습니다</td></tr>`;
+    }).join("") + manRows : `<tr><td colspan="7" class="muted" style="padding:var(--s8)">이 날짜에 입고 확인한 교재가 없습니다</td></tr>`;
   }
   $("[data-rcpt-rows]").addEventListener("change", (e) => {
     const n = e.target.closest("[data-rnote]"); if (n) patch([n.dataset.rnote], { 비고: n.value });
   });
 
-  // 수기 입력
+  // 수기 입력 — 날짜별로 저장(날짜 필드). 고른 날짜의 것만 입력 칸·목록에 보임. '전체 기간'은 모두 보기(저장은 날짜를 골라야 함)
+  let manualAll = [];
   async function loadManual() {
     try {
       const s = await getDocs(collection(db, MANUAL));
-      manual = s.docs.map((d) => ({ key: d.id, ...d.data() }));
-    } catch (e) { manual = []; msg(`수기 입력을 읽지 못했습니다 (${e.code})`, true); }
+      manualAll = s.docs.map((d) => ({ key: d.id, ...d.data() }));
+    } catch (e) { manualAll = []; msg(`수기 입력을 읽지 못했습니다 (${e.code})`, true); }
+    applyManual();
+  }
+  function applyManual() {
+    const f = $("[data-rcpt-date]").value;
+    manual = f ? manualAll.filter((m) => m.날짜 === f) : manualAll.slice();
     renderManual(); renderReceipt();
   }
   function renderManual() {
@@ -432,18 +441,20 @@ export async function mount(el, ctx) {
   $("[data-man-add]").addEventListener("click", () => $("[data-man-rows]").insertAdjacentHTML("beforeend", manRow()));
   $("[data-man-rows]").addEventListener("click", (e) => { if (e.target.closest("[data-man-del]")) e.target.closest("tr").remove(); });
   $("[data-man-save]").addEventListener("click", async () => {
+    const f = $("[data-rcpt-date]").value;
+    if (!f) { msg("수기 교재는 날짜별로 저장됩니다. 위에서 날짜를 먼저 골라 주세요.", true); return; }
     const rows = [...el.querySelectorAll("[data-man-rows] tr")].map((tr) => {
       const g = (f) => tr.querySelector(`[data-f="${f}"]`).value.trim();
       return { 교재명: g("교재명"), 강사: g("강사"), 수량: parseInt(g("수량")) || 0, 묶음수: parseInt(g("묶음수")) || 0, 비고: g("비고") };
     }).filter((r) => r.교재명);
     try {
-      // 목록 통째 교체: 기존 문서 삭제 후 새로 씀
-      const old = await getDocs(collection(db, MANUAL));
+      // 이 날짜 것만 통째 교체: 그 날짜 기존 문서 삭제 후 새로 씀 (다른 날짜 것은 그대로)
+      const old = (await getDocs(collection(db, MANUAL))).docs.filter((d) => d.data().날짜 === f);
       const b = writeBatch(db);
-      old.docs.forEach((d) => b.delete(d.ref));
-      rows.forEach((r) => b.set(doc(collection(db, MANUAL)), { ...r, 저장: serverTimestamp(), 저장자: ctx.profile.email }));
+      old.forEach((d) => b.delete(d.ref));
+      rows.forEach((r) => b.set(doc(collection(db, MANUAL)), { ...r, 날짜: f, 저장: serverTimestamp(), 저장자: ctx.profile.email }));
       await b.commit();
-      msg(`수기 입력 ${rows.length}건 저장했습니다.`);
+      msg(`${+f.slice(5, 7)}/${+f.slice(8, 10)} 수기 교재 ${rows.length}건 저장했습니다.`);
       await loadManual();
     } catch (e) { msg(`수기 입력을 저장하지 못했습니다 (${e.code || e.message})`, true); }
   });
