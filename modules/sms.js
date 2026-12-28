@@ -109,16 +109,19 @@ export async function mount(el, ctx) {
       <div data-links style="margin-top:var(--s3)"></div>
       <div data-extra style="margin-top:var(--s3)"></div>`;
     const meta = d.querySelector(".sms-meta");
-    for (const [k, v] of [["날짜", r.date], ["같은 날 행사", r.event], ["유형", r.type], ["학원", r.academy], ["부서", r.dept], ["대상", r.target], ["채널", r.channel], ["비고", r.note]]) {
+    // '발송 문자' 열은 제목이고 실제 본문은 '상세내용(Q)/(의)' 열에 있음
+    const body = r.body || r.detail || "";
+    for (const [k, v] of [["날짜", r.date], ["제목", body ? r.message : ""], ["같은 날 행사", r.event], ["유형", r.type], ["학원", r.academy], ["부서", r.dept], ["대상", r.target], ["채널", r.channel], ["비고", r.note]]) {
       if (!v) continue;
       const dt = document.createElement("dt"); dt.textContent = k;
       const dd = document.createElement("dd"); dd.textContent = v;
       meta.append(dt, dd);
     }
-    d.querySelector("[data-msg]").textContent = r.message || "(시트에 문자 본문이 없습니다. 아래 링크로 원문을 확인하세요)";
-    d.querySelector("[data-copy]").disabled = !r.message;
+    const text = (body || r.message || "").replace(/\r\n?/g, "\n").trim();
+    d.querySelector("[data-msg]").textContent = text || "(시트에 문자 본문이 없습니다. 아래 링크로 원문을 확인하세요)";
+    d.querySelector("[data-copy]").disabled = !text;
     d.querySelector("[data-copy]").onclick = async () => {
-      try { await navigator.clipboard.writeText(r.message); d.querySelector("[data-copied]").textContent = "복사했습니다."; }
+      try { await navigator.clipboard.writeText(text); d.querySelector("[data-copied]").textContent = "복사했습니다."; }
       catch (e) { d.querySelector("[data-copied]").textContent = "복사하지 못했습니다. 본문을 직접 선택해 복사해 주세요."; }
     };
     const lk = d.querySelector("[data-links]");
@@ -129,7 +132,7 @@ export async function mount(el, ctx) {
       a.textContent = `원문 열기${l.label ? ` · ${l.label}` : ""}`;
       lk.append(a);
     }
-    if (r.detail) {
+    if (r.detail && !body) {
       const p = document.createElement("p"); p.className = "muted"; p.style.cssText = "font-size:13px;white-space:pre-wrap";
       p.textContent = `상세내용: ${r.detail}`;
       d.querySelector("[data-extra]").append(p);
@@ -159,7 +162,7 @@ export async function mount(el, ctx) {
       (!y || (r.date || "").startsWith(y)) &&
       (!m || (r.date || "").slice(5, 7) === m) &&
       (!ac || r.academy === ac) && (!ty || r.type === ty) && (!tg || r.target === tg) &&
-      (!q || [r.event, r.message, r.note, r.detail, r.type, r.target].join(" ").toLowerCase().includes(q)));
+      (!q || [r.event, r.message, r.note, r.detail, r.detailM, r.type, r.target].join(" ").toLowerCase().includes(q)));
     $("[data-count]").textContent = isDefault
       ? `작년 같은 시기 · ${win.from.slice(5).replace("-", "/")} ~ ${win.to.slice(5).replace("-", "/")} · ${list.length}건`
       : `${list.length}건`;
