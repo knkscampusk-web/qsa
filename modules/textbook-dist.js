@@ -190,7 +190,7 @@ export async function mount(el, ctx) {
           입고확인 뒤에 따로 더 들어온 수량만 [+입고]로 기록하세요.<br>
           재고조사 때는 양식을 내려받아 <b>현재 남은 수량</b>을 적어 올리면, 차이만큼 '재고조사 보정' 입고 기록이 남아 현재고가 엑셀 값으로 맞춰집니다.</p>
         <div class="filters" style="margin-top:var(--s3)">
-          <input class="input" data-inv-q placeholder="교재명·선생님·반 검색" style="flex:1;min-width:220px">
+          <input class="input" data-inv-q placeholder="ID·교재명·선생님·반 검색" style="flex:1;min-width:220px">
           <button class="btn btn-line" type="button" data-tmpl><i data-lucide="file-down"></i>양식 내려받기</button>
           <label class="btn btn-line" style="cursor:pointer"><i data-lucide="file-up"></i>엑셀 올리기<input type="file" data-xlsx accept=".xlsx,.xls,.csv" hidden></label>
         </div>
@@ -794,7 +794,7 @@ export async function mount(el, ctx) {
   $("[data-inv-q]").addEventListener("input", renderStock);
   function renderStock() {
     const sm = stockMap(), q = $("[data-inv-q]").value.trim().toLowerCase();
-    const list = confirmed().filter((b) => !q || [cleanTitle(b.신청제목), b.강사, b.반이름, b.반코드].some((v) => String(v || "").toLowerCase().includes(q)))
+    const list = confirmed().filter((b) => !q || [b.신청ID, b.id, cleanTitle(b.신청제목), b.강사, b.반이름, b.반코드].some((v) => String(v || "").toLowerCase().includes(q)))
       .sort((a, b) => String(a.강사 || "").localeCompare(String(b.강사 || ""), "ko") || cleanTitle(a.신청제목).localeCompare(cleanTitle(b.신청제목), "ko"));
     $("[data-inv-count]").textContent = `${confirmed().length}종`;
     $("[data-inv-rows]").innerHTML = list.slice(0, 1500).map((b) => {
