@@ -233,6 +233,7 @@ function fromCheck(sid, rule, id) {
     if (!done || !isVideo(sid, id)) return null;
   }
   if (data.requests.some((r) => r.student === sid && r.from === id && ACTIVE.includes(r.status))) return { ok: false, why: "진행 중인 신청 있음" };
+  if (data.requests.some((r) => r.student === sid && r.from === id && r.status === "approved" && r._sheetPending)) return { ok: false, why: "승인된 변경이 디멤버에 반영되는 중" };
   if (ui.role in HR && ui.role !== "student" && (data.settings.crossProxy || "ask") === "hide" && homeroomFor(sid, b.route) !== ui.role) return null; // 다른 담임 과목은 안 보이기
   if (rule.kind === "video") {
     if (isVideo(sid, id)) return { ok: false, why: "이미 영상 수강" };
@@ -334,7 +335,7 @@ function statusMeta(r) {
     case "pending_homeroom": return { label: "담임 확인 중", tone: "hr" };
     case "pending_admin": return { label: "행정실 확인 중", tone: "adm" };
     case "waitlist": return { label: `대기 중 (${waitRank(r)}번째)`, tone: "wl" };
-    case "approved": return { label: ui.role === "student" ? "디멤버 반영 완료" : "승인 완료 (DSA 처리)", tone: "ok" };
+    case "approved": return { label: ui.role === "student" ? (r._sheetPending ? "승인 · 디멤버에서 확인" : "디멤버 반영 완료") : "승인 완료 (DSA 처리)", tone: "ok" };
     case "rejected_homeroom": return { label: "담임 반려", tone: "no" };
     case "rejected_admin": return { label: "행정실 반려", tone: "no" };
     default: return { label: "신청 취소", tone: "mute" };
@@ -590,7 +591,7 @@ function timetableHTML(sid) {
   const me = data.students[sid];
   const busy = busySet(sid);
   const changed = new Set(data.requests.filter((r) => r.student === sid && r.status === "approved" && r.to !== r.from).map((r) => r.to));
-  const pendingDm = new Set(data.requests.filter((r) => r.student === sid && r.status === "approved" && r._sheetPending).map((r) => r.to));
+  const pendingDm = new Set(data.requests.filter((r) => r.student === sid && r.status === "approved" && r._sheetPending).map((r) => r.from)); // 데이터에 아직 남아 있는 바꾸기 전 수업 칸
   const ids = groupedCourses(me.courses).flatMap((g) => g.ids);
   const winter = isWinterBan(me.ban);
   const cell = {}; let minP = 1, maxP = winter ? 2 : 12; const usedDays = new Set();
@@ -613,7 +614,7 @@ function timetableHTML(sid) {
       let span = 1; while (cell[d]?.[p + span] === id && p + span <= maxP && !(p + span === 5 && p < 5) && !(p + span === 10 && p < 10)) { covered[d + (p + span)] = 1; span++; }
       const c = data.courses[id], vid = isVideo(sid, id);
       const canApply = openRules.length && openRules.some((r) => fromCheck(sid, r, id)?.ok);
-      const tag = busy.has(id) ? `<em class="t-wait">신청 중</em>` : pendingDm.has(id) ? `<em class="t-wait" title="승인됐지만 시간표 데이터에는 아직 들어오지 않았어요. 디멤버에서 실제 시간표를 확인해 주세요.">디멤버에서 확인</em>` : changed.has(id) ? `<em class="t-ok">변경됨</em>` : vid ? `<em class="t-vid">영상</em>` : "";
+      const tag = busy.has(id) ? `<em class="t-wait">신청 중</em>` : pendingDm.has(id) ? `<em class="t-wait t-dm" title="승인됐지만 시간표 데이터에는 아직 들어오지 않았어요. 디멤버에서 실제 시간표를 확인해 주세요.">디멤버에서 확인</em>` : changed.has(id) ? `<em class="t-ok">변경됨</em>` : vid ? `<em class="t-vid">영상</em>` : "";
       rows += `<td rowspan="${span}"><button type="button" class="pick tt-c ${vid ? "vid" : ""} ${openRules.length && !canApply ? "dim" : ""}" data-act="pickFrom" data-id="${id}" ${busy.has(id) ? 'data-busy="1"' : ""} aria-label="${esc(c.subject)} ${esc(c.section)} ${esc(slotText(id))}"><b>${esc(c.subject)}</b><span>${esc(c.section)}</span>${tag}</button></td>`;
     });
     rows += `</tr>`;
