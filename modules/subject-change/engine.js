@@ -45,7 +45,7 @@ function syncMathHR() {
   Object.keys(HR).forEach((k) => { if (HR[k].type === "lnc") delete HR[k]; });
   data.settings.lncTeachers.forEach((n) => { HR["l-" + n] = { name: n, type: "lnc" }; });
 }
-const splitNames = (t) => [...new Set(String(t).split(/[,\n\t/]+|\s{2,}|\s+(?=[가-힣]{2,4}(?:\s|$))/).map((x) => x.trim()).filter((x) => /^[가-힣A-Za-z]{2,10}$/.test(x)))];
+const splitNames = (t) => [...new Set(String(t).split(/[,\n\t/]+|\s{2,}|\s+(?=[가-힣]{2,4}(?:\s|$))/).map((x) => x.trim()).filter((x) => /^[가-힣A-Za-z&]{2,10}$/.test(x)))];
 // 처리 중인 신청은 겹침 경고를 지금 시간표 기준으로 다시 계산 (연속 교시는 하나로 표시)
 function refreshConflicts() {
   data.requests.forEach((r) => { if (r.conflicts === null || ["pending_homeroom", "pending_admin", "waitlist"].includes(r.status)) r.conflicts = r.to && data.courses[r.from] && !r.wantVideo && !r.modeChange ? findConflicts(r.student, r.from, r.to) : []; });
