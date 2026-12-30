@@ -30,8 +30,10 @@ export const GATES = ["open", "view", "closed"];
 export const SHARED_KEYS = ["phrases", "lists", "classMath", "mathTeachers", "lncTeachers", "crossProxy", "hiddenSubjects"];
 export const PRIVATE_KEYS = ["staff", "accounts"];
 // 반별 수학담임 → 그 반 학생의 hrMath (Apps Script v5 와 같은 계산: 반 전체 → 반 글자, 'm-' 붙임)
+// 반 묶음 기준: 정규 O3 → O, 윈터 1-1W → 1-1W (반 이름에 '-'가 있으면 전체) — 화면·Apps Script 와 같은 규칙
+export const classKey = (cls) => { cls = String(cls || ""); return cls.includes("-") ? cls : cls.charAt(0); };
 export function mathFor(cls, classMath) {
-  const v = (classMath || {})[cls] || (classMath || {})[String(cls || "").charAt(0)] || "";
+  const v = (classMath || {})[cls] || (classMath || {})[classKey(cls)] || "";
   return v && !v.startsWith("m-") ? "m-" + v : v;
 }
 
@@ -249,7 +251,7 @@ export function createStore(db, { defaults, who, onError, onRemoteChange, onConf
       const hm = me.hrMath || "", hl = me.hrLnc || "";
       data.settings.mathTeachers = hm ? [hm.slice(2)] : [];
       data.settings.lncTeachers = hl ? [hl.slice(2)] : [];
-      data.settings.classMath = hm && me.cls ? { [String(me.cls).charAt(0)]: hm } : {};
+      data.settings.classMath = hm && me.cls ? { [classKey(me.cls)]: hm } : {};
       data.settings.lists = (pub.settings?.listsMeta || []).map((m) => ({ ...m, ids: (me.lists || []).includes(m.id) ? [sid] : [] }));
       // 스위치 '보기만': 신청 기간을 모두 닫힌 것으로 보여 줌 (취소 버튼은 화면에서 숨김, 보안 규칙도 막음)
       if (gateInfo().gate !== "open") data.settings.periods = (data.settings.periods || []).map((p) => ({ ...p, force: "closed" }));
