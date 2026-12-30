@@ -590,6 +590,7 @@ function timetableHTML(sid) {
   const me = data.students[sid];
   const busy = busySet(sid);
   const changed = new Set(data.requests.filter((r) => r.student === sid && r.status === "approved" && r.to !== r.from).map((r) => r.to));
+  const pendingDm = new Set(data.requests.filter((r) => r.student === sid && r.status === "approved" && r._sheetPending).map((r) => r.to));
   const ids = groupedCourses(me.courses).flatMap((g) => g.ids);
   const winter = isWinterBan(me.ban);
   const cell = {}; let minP = 1, maxP = winter ? 2 : 12; const usedDays = new Set();
@@ -612,7 +613,7 @@ function timetableHTML(sid) {
       let span = 1; while (cell[d]?.[p + span] === id && p + span <= maxP && !(p + span === 5 && p < 5) && !(p + span === 10 && p < 10)) { covered[d + (p + span)] = 1; span++; }
       const c = data.courses[id], vid = isVideo(sid, id);
       const canApply = openRules.length && openRules.some((r) => fromCheck(sid, r, id)?.ok);
-      const tag = busy.has(id) ? `<em class="t-wait">신청 중</em>` : changed.has(id) ? `<em class="t-ok">변경됨</em>` : vid ? `<em class="t-vid">영상</em>` : "";
+      const tag = busy.has(id) ? `<em class="t-wait">신청 중</em>` : pendingDm.has(id) ? `<em class="t-wait" title="승인됐지만 시간표 데이터에는 아직 들어오지 않았어요. 디멤버에서 실제 시간표를 확인해 주세요.">디멤버에서 확인</em>` : changed.has(id) ? `<em class="t-ok">변경됨</em>` : vid ? `<em class="t-vid">영상</em>` : "";
       rows += `<td rowspan="${span}"><button type="button" class="pick tt-c ${vid ? "vid" : ""} ${openRules.length && !canApply ? "dim" : ""}" data-act="pickFrom" data-id="${id}" ${busy.has(id) ? 'data-busy="1"' : ""} aria-label="${esc(c.subject)} ${esc(c.section)} ${esc(slotText(id))}"><b>${esc(c.subject)}</b><span>${esc(c.section)}</span>${tag}</button></td>`;
     });
     rows += `</tr>`;
@@ -633,7 +634,7 @@ function renderStudent() {
     <section class="intro"><h1>과목 변경 신청</h1></section>
     ${periodBanner(ME_STUDENT)}
     <div class="st-grid">
-      <section class="card tt-card"><h2><span class="stepn">1</span>바꿀 수업을 시간표에서 누르세요</h2>
+      <section class="card tt-card"><h2><span class="stepn">1</span>변경 희망하는 수업을 시간표에서 누르세요</h2>
         ${timetableHTML(ME_STUDENT)}
         <p class="tt-foot"><i data-lucide="user-round"></i>${rulesFor(ME_STUDENT, false, false).length ? '<span class="small" style="margin-right:8px">흐린 칸은 지금 신청할 수 없는 수업이에요 ·</span>' : ""}${esc(me.ban)}반 · ${mathOf(ME_STUDENT) ? esc(hrLabel(mathOf(ME_STUDENT))) + " · " : ""}${esc(hrLabel(me.lnc))}</p>
       </section>
@@ -829,6 +830,7 @@ function flagsHTML(r) {
   const prior = data.requests.filter((x) => x.id !== r.id && x.student === r.student && x.createdAt < r.createdAt && (x.bundleId ? x.bundleId === r.bundleId : x.subject === r.subject)).length;
   if (prior && ui.role !== "student") out.push(`<span class="mini mute">재신청 ${prior}</span>`);
   if (r.noHomeroom) out.push(`<span class="mini wait">담임 미지정</span>`);
+  if (r._sheetPending && ui.role !== "student") out.push(`<span class="mini wait" title="승인한 변경이 아직 학생시간표 시트(디멤버)에 들어오지 않았습니다. DSA 처리 여부를 확인하세요.">시간표 시트 반영 전</span>`);
   return out.join(" ");
 }
 const STATUS_ORDER = { pending_homeroom: 1, pending_admin: 2, waitlist: 3, approved: 4, rejected_homeroom: 5, rejected_admin: 6, cancelled: 7 };
@@ -923,7 +925,7 @@ function proxyTabHTML() { // v14: 학생 고르기 → 그 학생 시간표에�
       <label class="field"><span>이름, 학번, 반으로 찾기</span><input type="text" id="proxyQ" placeholder="예: 홍길동, 5465, A2"></label>
       <select id="proxyPick" size="8" class="proxy-pick" aria-label="학생 목록">${proxyOptions("")}</select></section>`;
   const st = data.students[sid];
-  return `<div class="proxy-who"><span class="stepn">1</span><b>${esc(st.name)}</b><span class="muted">${esc(sid)} · ${esc(st.ban)}반</span><button class="btn-link" data-act="proxyClear">다른 학생</button><span class="small muted proxy-note">${note}</span></div>
+  return `<div class="proxy-who"><button type="button" class="btn btn-ghost proxy-back" data-act="proxyClear" aria-label="학생 목록으로 돌아가기"><i data-lucide="arrow-left"></i>학생 목록</button><span class="stepn">1</span><b>${esc(st.name)}</b><span class="muted">${esc(sid)} · ${esc(st.ban)}반</span><span class="small muted proxy-note">${note}</span></div>
     <div class="st-grid">
       <section class="card tt-card"><h2><span class="stepn">2</span>바꿀 수업을 시간표에서 누르세요</h2>${timetableHTML(sid)}</section>
       <section class="card" id="formCard"></section>
