@@ -121,30 +121,23 @@ export function mergeRequest(id, top, pubJson, privJson) {
   return { id, ...pub, ...Object.fromEntries(TOP.map((k) => [k, top[k] ?? ""])), ruleId: top.rule || "", periodId: top.period || "",
     createdAt: tsToISO(top.createdAt), ...merged };
 }
-// 행정실이 승인했지만 아직 시간표 시트(가져오기)에 반영되지 않은 변경을 학생 수강 목록에 덧씌움
-// 승인한 변경을 학생 시간표에 덧씌움 — 시각이 아니라 '가져온 데이터에 실제로 들어갔는지'로 판단
-//  · sheetReflectedAt 이 있는 신청: 예전에 시트 반영을 확인함 → 덧씌우지 않음 (나중에 DSA에서 되돌린 경우 보호)
-//  · 가져온 데이터에 이미 바뀐 수업이 있음(또는 바꾸기 전 수업이 없음): 반영 완료 → 덧씌우지 않고 reflected 로 돌려줌
-//  · 아직 바꾸기 전 수업이 그대로: 덧씌우고 _sheetPending 표시 (행정실 화면에 '시간표 시트 반영 전')
+// 승인한 변경이 가져온 시간표 데이터에 실제로 들어왔는지 확인 (학생 시간표는 가져온 데이터 그대로 보여 줌, 덧씌우지 않음)
+//  · sheetReflectedAt 이 있는 신청: 예전에 반영을 확인함 → 더 보지 않음 (나중에 DSA에서 되돌린 경우 보호)
+//  · 데이터에 바뀐 수업이 있음(또는 바꾸기 전 수업이 없음): 반영 완료 → reflected 로 돌려줌
+//  · 데이터에 바꾸기 전 수업이 그대로: _sheetPending 표시 → 그 칸에 '디멤버에서 확인', 행정실 목록에 '시간표 시트 반영 전'
 export function overlayApproved(students, requests) {
-  const base = Object.fromEntries(Object.entries(students).map(([sid, s]) => [sid, { courses: [...(s.courses || [])], video: [...(s.video || [])] }]));
   const reflected = [];
   for (const r of requests) {
     delete r._sheetPending;
     if (r.status !== "approved" || !r.adminDecision?.at || r.sheetReflectedAt) continue;
-    const st = students[r.student], b = base[r.student]; if (!st || !b) continue;
-    const hasFrom = !!r.from && b.courses.includes(r.from);
+    const b = students[r.student]; if (!b) continue;
+    const courses = b.courses || [], video = b.video || [];
+    const hasFrom = !!r.from && courses.includes(r.from);
     const done = r.assignedMode === "자습" ? !hasFrom
-      : r.assignedMode === "영상" ? (!r.to || (b.courses.includes(r.to) && b.video.includes(r.to))) && (r.from === r.to || !hasFrom)
-      : !r.to ? !hasFrom : (b.courses.includes(r.to) && (r.from === r.to || !hasFrom) && (r.from !== r.to || !b.video.includes(r.to)));
+      : r.assignedMode === "영상" ? (!r.to || (courses.includes(r.to) && video.includes(r.to))) && (r.from === r.to || !hasFrom)
+      : !r.to ? !hasFrom : (courses.includes(r.to) && (r.from === r.to || !hasFrom) && (r.from !== r.to || !video.includes(r.to)));
     if (done || !hasFrom) { reflected.push(r.id); continue; }
     r._sheetPending = true;
-    st.video = (st.video || []).filter((x) => x !== r.from && x !== r.to);
-    if (r.assignedMode === "자습") st.courses = st.courses.filter((id) => id !== r.from);
-    else {
-      if (r.assignedMode === "영상") st.video.push(r.to);
-      if (r.to) st.courses = st.courses.includes(r.to) ? st.courses.filter((id) => id !== r.from) : st.courses.map((id) => (id === r.from ? r.to : id));
-    }
   }
   return reflected;
 }
