@@ -302,7 +302,44 @@ export function createStore(db, { defaults, who, onError, onRemoteChange, onConf
       return { error: e };
     }
     const hm = await syncStudents(data.settings);
-    return { writes: n + reqResult.writes + hm };
+    const sf = await syncStaff(before.priv, before.shared, priv, shared);
+    return { writes: n + reqResult.writes + hm + sf };
+  }
+
+  // 설정 › 담임 계정 연결 → sc_staff/{이메일} (담임 화면 로그인 권한)
+  //  · 연결한 계정: role 'homeroom', hrIds = 그 이름의 L&C담임(l-)·수학담임(m-) ID
+  //  · 연결을 푼 계정: 담임 문서만 지움 (관리자 문서는 절대 바꾸거나 지우지 않음)
+  //  · 계정 목록이나 담임 명단이 바뀐 저장에서만 실행
+  async function syncStaff(oldPriv, oldShared, newPriv, newShared) {
+    const accOf = (p) => ((p || {}).settings?.accounts || []).filter((a) => a && a.email && a.name);
+    const names = (s, k) => (s || {}).settings?.[k] || [];
+    const key = (p, s) => JSON.stringify([accOf(p), names(s, "lncTeachers"), names(s, "mathTeachers")]);
+    if (key(oldPriv, oldShared) === key(newPriv, newShared)) return 0;
+    const lnc = names(newShared, "lncTeachers"), math = names(newShared, "mathTeachers");
+    const idsOf = (name) => [...(lnc.includes(name) ? ["l-" + name] : []), ...(math.includes(name) ? ["m-" + name] : [])];
+    const me = String(who || "").toLowerCase();
+    const want = new Map(accOf(newPriv).map((a) => [a.email.toLowerCase(), a.name]));
+    const gone = accOf(oldPriv).map((a) => a.email.toLowerCase()).filter((e) => !want.has(e));
+    let n = 0; const skipped = [];
+    for (const [email, name] of want) {
+      if (email === me) { skipped.push(email); continue; }
+      try {
+        const ref = doc(db, "sc_staff", email); const cur = await getDoc(ref);
+        if (cur.exists() && cur.data().role !== "homeroom") { skipped.push(email); continue; }
+        const hrIds = idsOf(name);
+        if (cur.exists() && cur.data().name === name && JSON.stringify(cur.data().hrIds || []) === JSON.stringify(hrIds)) continue;
+        await writeBatch(db).set(ref, { name, role: "homeroom", hrIds, updatedAt: serverTimestamp(), updatedBy: who || "" }).commit(); n++;
+      } catch (e) { onError?.(new Error(`담임 계정(${email}) 권한을 저장하지 못했습니다 (${e.code || e.message}).`)); }
+    }
+    for (const email of gone) {
+      if (email === me) continue;
+      try {
+        const ref = doc(db, "sc_staff", email); const cur = await getDoc(ref);
+        if (cur.exists() && cur.data().role === "homeroom") { await writeBatch(db).delete(ref).commit(); n++; }
+      } catch (e) { onError?.(new Error(`담임 계정(${email}) 권한을 지우지 못했습니다 (${e.code || e.message}).`)); }
+    }
+    if (skipped.length) onError?.(new Error(`관리자 계정이거나 지금 로그인한 계정이라 담임 권한을 만들지 않았습니다: ${skipped.join(", ")}`));
+    return n;
   }
 
   // 학생 문서의 hrMath(반별 수학담임)·lists(들어 있는 대상 명단)를 설정과 맞춤
