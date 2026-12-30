@@ -64,12 +64,12 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const icons = () => env.icons();
 const fmt = (iso) => { if (!iso) return ""; const d = new Date(iso); return `${d.getMonth() + 1}월 ${d.getDate()}일 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const fmtDay = (iso) => { const d = new Date(iso); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
-const banLetter = (sid) => (data.students[sid]?.ban || "").charAt(0);
+const banLetter = (sid) => { const b = data.students[sid]?.ban || ""; return b.includes("-") ? b : b.charAt(0); };
 /* v20: 규칙의 대상 반 — 'O'(O반 전체) 또는 'O3'(세부 반) */
 const banOk = (rule, sid) => !(rule.bans || []).length || rule.bans.includes(data.students[sid]?.ban) || rule.bans.includes(banLetter(sid));
 const banText = (bans) => (bans || []).map((b) => (b.length === 1 ? `${b}반 전체` : `${b}반`)).join(", ");
 const mathOf = (sid) => data.settings.classMath[banLetter(sid)] || "";
-const homeroomFor = (sid, route) => (route === "math" ? mathOf(sid) : data.students[sid].lnc);
+const homeroomFor = (sid, route) => (route === "math" ? mathOf(sid) || data.students[sid].lnc : data.students[sid].lnc);
 const isVideo = (sid, cid) => (data.students[sid].video || []).includes(cid);
 const DEFAULT_BLOCK = "이 수업은 변경 신청 대상이 아닙니다. 행정실에 문의하세요.";
 const blockDefault = () => data.settings.noBundleMsg || DEFAULT_BLOCK;
@@ -110,7 +110,7 @@ const HELP = {
   cross: ["다른 담임 과목 등록", "예) L&C담임이 학생의 수학 수업 변경을 '직접 등록'할 때, 수학담임 승인을 받을지 정합니다."],
   accounts: ["담임 계정 연결", "선생님은 구글 계정으로 로그인합니다. 여기 연결된 계정만 들어올 수 있고, 연결된 이름으로 배정된 신청만 보입니다."],
   mathTeachers: ["수학담임 명단", "위 표의 '수학담임' 선택 목록에 나오는 선생님입니다. 새 선생님을 추가하거나, 그만둔 선생님을 지웁니다. 지우면 그 선생님이 맡던 반은 '미지정'이 됩니다. L&C담임은 시간표 시트에서 자동으로 읽어서 여기서 관리하지 않습니다."],
-  classMath: ["반별 수학담임", "학생의 반 코드(X1 → X반)로 수학담임을 정합니다. 수학 묶음 신청은 여기서 정한 선생님에게 갑니다."],
+  classMath: ["반별 수학담임", "학생의 반 코드로 수학담임을 정합니다. 정규는 첫 글자(X1 → X반), 윈터처럼 반 이름에 -가 있으면 반 이름 전체(1-1W)로 정합니다. 수학 묶음 신청은 여기서 정한 선생님에게 갑니다. 비어 있는 반(윈터스쿨 등)은 그 학생의 L&C담임에게 갑니다."],
   staff: ["행정실 처리 담당자", "행정실 승인 화면의 '처리 담당자'에 나오는 명단입니다. 누가 처리했는지 이력에 남기기 위해 씁니다."],
   hidden: ["학생에게 보이기", "끄면 그 수업이 학생 화면의 수업 목록과 신청 목록에서 빠집니다. 시간 겹침 확인에는 계속 쓰입니다."],
   texts: ["학생 안내 문구", "학생 화면에 보이는 문구를 고칩니다. 맨 위 안내, 신청 기간이 아닐 때, 유의사항, 신청 안 받는 수업 안내가 있습니다."],
@@ -1380,7 +1380,7 @@ function classMathHTML() {
   const maths = Object.entries(HR).filter(([, h]) => h.type === "math");
   const missing = bans.filter((b) => counts[b] && !cm[b]);
   return `<section class="card"><h2><i data-lucide="calculator"></i>반별 수학담임${helpIcon("classMath")}</h2>
-    ${missing.length ? `<div class="warn"><i data-lucide="triangle-alert"></i><div><b>수학담임이 비어 있는 반: ${missing.map((b) => `${esc(b)}반 (${counts[b]}명)`).join(", ")}</b>이 반 학생의 수학 신청은 담임 승인 없이 행정실로 바로 넘어옵니다.</div></div>` : ""}
+    ${missing.length ? `<div class="warn"><i data-lucide="triangle-alert"></i><div><b>수학담임이 비어 있는 반: ${missing.map((b) => `${esc(b)}반 (${counts[b]}명)`).join(", ")}</b>이 반 학생의 수학 신청은 L&C담임에게 갑니다. 윈터스쿨처럼 수학담임이 없는 시즌이면 그대로 두세요.</div></div>` : ""}
     <div class="wrap-x"><table class="set-table"><thead><tr><th>반</th><th>학생 수</th><th>수학담임</th><th></th></tr></thead><tbody>
     ${bans.map((b) => `<tr><td data-label="반"><b>${esc(b)}반</b></td><td data-label="학생 수">${counts[b] || 0}명</td>
       <td data-label="수학담임"><select data-cm="${esc(b)}"><option value="">미지정</option>${maths.map(([id, h]) => `<option value="${id}" ${cm[b] === id ? "selected" : ""}>${esc(h.name)}</option>`).join("")}</select></td>
@@ -1965,7 +1965,7 @@ $app.addEventListener("submit", async (e) => {
     const lines = f.querySelector("textarea").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     let set = 0, added = []; const bad = [];
     lines.forEach((l) => {
-      const m = l.match(/^([A-Za-z0-9]{1,3})\s*반?\s*[\t,:\s]\s*([가-힣A-Za-z]{2,10})$/);
+      const m = l.match(/^([A-Za-z0-9]{1,3}(?:-[A-Za-z0-9]{1,4})?)\s*반?\s*[\t,:\s]\s*([가-힣A-Za-z]{2,10})$/);
       if (!m) { bad.push(l); return; }
       const ban = m[1].toUpperCase(), name = m[2];
       if (!data.settings.mathTeachers.includes(name)) { data.settings.mathTeachers.push(name); added.push(name); }
@@ -1975,8 +1975,9 @@ $app.addEventListener("submit", async (e) => {
     toast(`${set}개 반의 수학담임을 넣었습니다.${added.length ? ` 새 수학담임: ${added.join(", ")}` : ""}${bad.length ? ` 못 읽은 줄 ${bad.length}개` : ""}`, bad.length ? "no" : ""); return;
   }
   if (f.dataset.form === "ban") {
-    const v = f.querySelector("input").value.trim().toUpperCase().charAt(0);
-    if (!/^[A-Z]$/.test(v)) { toast("반 코드는 영문 한 글자로 입력하세요.", "no"); return; }
+    const raw = f.querySelector("input").value.trim().toUpperCase().replace(/반$/, "");
+    const v = raw.includes("-") ? raw : raw.charAt(0);
+    if (!/^[A-Z]$|^[0-9A-Z]{1,3}-[0-9A-Z]{1,4}$/.test(v)) { toast("반 코드는 영문 한 글자(정규, 예: X) 또는 1-1W 형식(윈터)으로 입력하세요.", "no"); return; }
     if (v in data.settings.classMath) { toast("이미 있는 반입니다.", "no"); return; }
     data.settings.classMath[v] = ""; save(); render(); toast(`${v}반을 추가했습니다. 수학담임을 고르세요.`); return;
   }
