@@ -49,12 +49,16 @@ function fmtDate(v) {
   const d = parseDateStr(v);
   return d ? dotDate(d) : String(v).trim();
 }
-// DSA 기수: 강의예정일 기준 10월~ 3기, 7월~ 2기, 그 전 1기 (연도는 강의예정일의 연도)
+// DSA 년도·기수
+//  · 년도: 2027 고정 (해가 바뀌면 DSA_YEAR 만 고치면 됨)
+//  · 기수: 계열이 윈터·시즌제로면 '겨울'
+//          정규 등은 강의예정일 월 기준 2~5월 1기 · 6~9월 2기 · 10~11월 3기 (12월은 3기, 1월은 1기로 봄)
+const DSA_YEAR = "2027";
 function dsaTerm(b) {
+  if (/윈터|제로|zero/i.test(String(b.계열 || ""))) return { 기수: "겨울", 년도: DSA_YEAR };
   const d = parseDateStr(b.강의예정일 || "") || parseDateStr(b.입고확인일 || "");
-  const y = d ? d.getFullYear() : new Date().getFullYear();
-  const mth = d ? d.getMonth() + 1 : 1;
-  return { 기수: mth >= 10 ? "3기" : mth >= 7 ? "2기" : "1기", 년도: String(y) };
+  const mth = d ? d.getMonth() + 1 : 2;
+  return { 기수: mth >= 10 ? "3기" : mth >= 6 ? "2기" : "1기", 년도: DSA_YEAR };
 }
 const bundlesOf = (qty, pages) => (pages > 0 ? Math.ceil((qty * pages) / 4000) : null);
 const keyOf = (sid, rc) => {
