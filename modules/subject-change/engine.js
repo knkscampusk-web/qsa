@@ -583,21 +583,28 @@ function busySet(sid = ME_STUDENT) {
 }
 /* v8: 학생 화면 — 주간 시간표에서 바꿀 수업을 눌러 신청 */
 const PERIOD_TIME = { 0: "07:50", 1: "08:00", 2: "09:00", 3: "10:00", 4: "11:00", 5: "13:10", 6: "14:10", 7: "15:10", 8: "16:10", 9: "17:10", 10: "19:10", 11: "20:10", 12: "21:10" };
+// 윈터스쿨(반 이름에 '-', 예: 1-1W): 1교시 08:30 → 점심 → 2교시 13:30, 3교시부터는 그리지 않음
+const WINTER_TIME = { 1: "08:30", 2: "13:30" };
+const isWinterBan = (ban) => String(ban || "").includes("-");
 function timetableHTML(sid) {
   const me = data.students[sid];
   const busy = busySet(sid);
   const changed = new Set(data.requests.filter((r) => r.student === sid && r.status === "approved" && r.to !== r.from).map((r) => r.to));
   const ids = groupedCourses(me.courses).flatMap((g) => g.ids);
-  const cell = {}; let minP = 1, maxP = 12; const usedDays = new Set();
-  ids.forEach((id) => (data.courses[id].slots || []).forEach(([d, p]) => { (cell[d] ||= {}); if (!cell[d][p]) cell[d][p] = id; usedDays.add(d); minP = Math.min(minP, p); maxP = Math.max(maxP, p); }));
+  const winter = isWinterBan(me.ban);
+  const cell = {}; let minP = 1, maxP = winter ? 2 : 12; const usedDays = new Set();
+  ids.forEach((id) => (data.courses[id].slots || []).forEach(([d, p]) => { (cell[d] ||= {}); if (!cell[d][p]) cell[d][p] = id; usedDays.add(d); minP = Math.min(minP, p); if (!winter) maxP = Math.max(maxP, p); }));
   const days = [...DAY_ORDER].filter((d) => "월화수목금".includes(d) || usedDays.has(d));
   const covered = {};
   const openRules = rulesFor(sid, ui.role !== "student", false);
   let rows = "";
   for (let p = minP; p <= maxP; p++) {
-    if (p === 5 && minP < 5) rows += `<tr class="tt-break"><th>점심</th><td colspan="${days.length}"></td></tr>`;
-    if (p === 10 && minP < 10) rows += `<tr class="tt-break"><th>저녁</th><td colspan="${days.length}"></td></tr>`;
-    rows += `<tr><th scope="row"><b>${p}</b><span>${PERIOD_TIME[p] || ""}</span></th>`;
+    if (winter) { if (p === 2 && minP < 2) rows += `<tr class="tt-break"><th>점심</th><td colspan="${days.length}"></td></tr>`; }
+    else {
+      if (p === 5 && minP < 5) rows += `<tr class="tt-break"><th>점심</th><td colspan="${days.length}"></td></tr>`;
+      if (p === 10 && minP < 10) rows += `<tr class="tt-break"><th>저녁</th><td colspan="${days.length}"></td></tr>`;
+    }
+    rows += `<tr><th scope="row"><b>${p}</b><span>${(winter ? WINTER_TIME[p] : PERIOD_TIME[p]) || ""}</span></th>`;
     days.forEach((d) => {
       if (covered[d + p]) return;
       const id = cell[d]?.[p];
@@ -628,7 +635,7 @@ function renderStudent() {
     <div class="st-grid">
       <section class="card tt-card"><h2><span class="stepn">1</span>바꿀 수업을 시간표에서 누르세요</h2>
         ${timetableHTML(ME_STUDENT)}
-        <p class="tt-foot"><i data-lucide="user-round"></i>${rulesFor(ME_STUDENT, false, false).length ? '<span class="small" style="margin-right:8px">흐린 칸은 지금 신청할 수 없는 수업이에요 ·</span>' : ""}${esc(me.ban)}반 · ${esc(hrLabel(mathOf(ME_STUDENT)))} · ${esc(hrLabel(me.lnc))}</p>
+        <p class="tt-foot"><i data-lucide="user-round"></i>${rulesFor(ME_STUDENT, false, false).length ? '<span class="small" style="margin-right:8px">흐린 칸은 지금 신청할 수 없는 수업이에요 ·</span>' : ""}${esc(me.ban)}반 · ${mathOf(ME_STUDENT) ? esc(hrLabel(mathOf(ME_STUDENT))) + " · " : ""}${esc(hrLabel(me.lnc))}</p>
       </section>
       <section class="card" id="formCard"></section>
     </div>
