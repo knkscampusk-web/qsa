@@ -478,7 +478,7 @@ function actionBox(r, kind) { // v13: 승인 우선 — 평소엔 버튼만, 의
   const phrases = myPhrases();
   const canRt = F(kind === "admin" ? "adminRetarget" : "hrRetarget");
   const canHold = kind === "admin" && r.to && F("hold") && r.status === "pending_admin";
-  const rtOpen = ui.rtOpen === r.id, noteOpen = ui.noteOpen === r.id, moreOpen = ui.moreOpen === r.id || rtOpen;
+  const rtOpen = ui.rtOpen === r.id, rejOpen = ui.rejectId === r.id, noteOpen = ui.noteOpen === r.id, moreOpen = ui.moreOpen === r.id || rtOpen;
   const prior = staffPrior(r);
   const note = `<div class="act-panel">
     <label class="field" style="margin:0 0 6px"><span>학생에게 보낼 의견 <span class="muted" style="font-weight:400">반려할 때는 필수</span></span>
@@ -506,10 +506,13 @@ function actionBox(r, kind) { // v13: 승인 우선 — 평소엔 버튼만, 의
         <button type="button" class="act-t" data-act="noteToggle" data-id="${r.id}" aria-expanded="${noteOpen}">의견·메모 쓰기<i data-lucide="${noteOpen ? "chevron-up" : "chevron-down"}"></i></button>
         <button type="button" class="act-t" data-act="moreToggle" data-id="${r.id}" aria-expanded="${moreOpen}">더보기${prior ? '<span class="dot-n" title="이전 신청 있음"></span>' : ""}<i data-lucide="${moreOpen ? "chevron-up" : "chevron-down"}"></i></button>
       </div>
-      <div class="act-btns">${kind === "admin" && r.to ? modeInline(r) : ""}<button class="btn btn-danger" data-act="decide" data-result="rejected" data-id="${r.id}" data-status="${r.status}"><i data-lucide="x"></i>반려</button>
-        <button class="btn btn-primary" data-act="decide" data-result="approved" data-id="${r.id}" data-status="${r.status}"><i data-lucide="check"></i>승인</button></div>
+      ${rejOpen ? `<span class="rej-hint"><i data-lucide="arrow-down"></i>아래에 의견을 적고 반려를 확정하세요</span>` : `<div class="act-btns">${kind === "admin" && r.to ? modeInline(r) : ""}<button class="btn btn-danger" data-act="rejectStart" data-id="${r.id}"><i data-lucide="x"></i>반려</button>
+        <button class="btn btn-primary" data-act="decide" data-result="approved" data-id="${r.id}" data-status="${r.status}"><i data-lucide="check"></i>승인</button></div>`}
     </div>
-    <div ${noteOpen ? "" : "hidden"}>${note}</div>
+    <div ${noteOpen || rejOpen ? "" : "hidden"}>${note}</div>
+    ${rejOpen ? `<div class="rej-confirm"><p><b>반려하시겠어요?</b> 위 '학생에게 보낼 의견'은 학생 화면에 그대로 보입니다.</p>
+      <div class="rej-btns"><button class="btn btn-ghost" data-act="rejectCancel" data-id="${r.id}">취소</button>
+      <button class="btn btn-danger" data-act="decide" data-result="rejected" data-id="${r.id}" data-status="${r.status}"><i data-lucide="x"></i>이 의견으로 반려하기</button></div></div>` : ""}
     ${moreOpen ? more : ""}
   </div>`;
 }
@@ -1341,12 +1344,14 @@ const teacherNames = () => [...new Set(Object.values(HR).map((h) => h.name))].so
 const accountOf = (name) => (data.settings.accounts || []).filter((a) => a.name === name).map((a) => a.email);
 function accountsHTML() {
   const acc = data.settings.accounts || [];
-  const names = teacherNames().filter((n) => teacherRoles(n).length);
-  const missing = names.filter((n) => !accountOf(n).length);
+  const names = teacherNames();
+  const missing = names.filter((n) => teacherRoles(n).length && !accountOf(n).length);
+  const noStu = names.filter((n) => !teacherRoles(n).length);
   return `<section class="card"><h2><i data-lucide="key-round"></i>담임 계정 연결 (구글 로그인)${helpIcon("accounts")}</h2>
     ${missing.length ? `<div class="warn"><i data-lucide="triangle-alert"></i><div><b>계정이 연결되지 않은 담임 ${missing.length}명</b>${missing.map(esc).join(", ")}: 로그인할 수 없어 신청을 확인하지 못합니다.</div></div>` : ""}
+    ${noStu.length ? `<div class="warn"><i data-lucide="user-search"></i><div><b>담당 학생이 0명인 담임 ${noStu.length}명</b>${noStu.map(esc).join(", ")}: 학생 데이터(시간표 시트)의 L&amp;C담임·반별 수학담임 이름과 똑같은지 확인하세요. 계정은 미리 연결할 수 있지만 이름이 맞기 전까지는 신청이 오지 않습니다.</div></div>` : ""}
     <div class="wrap-x"><table class="set-table"><thead><tr><th>담임 이름</th><th>역할 (자동)</th><th>구글 계정</th><th></th></tr></thead><tbody>
-    ${names.map((n) => { const em = accountOf(n); return `<tr><td data-label="담임"><b>${esc(n)}</b></td><td data-label="역할">${teacherRoles(n).map(esc).join("<br>")}</td>
+    ${names.map((n) => { const em = accountOf(n); return `<tr><td data-label="담임"><b>${esc(n)}</b></td><td data-label="역할">${teacherRoles(n).map(esc).join("<br>") || `<span class="mini wait">담당 학생 없음</span>`}</td>
       <td data-label="구글 계정">${em.length ? em.map((e) => `<span class="acc">${esc(e)}<button class="cx" data-act="delAcc" data-email="${esc(e)}" aria-label="${esc(e)} 연결 해제"><i data-lucide="x"></i></button></span>`).join("") : `<span class="mini no">미연결</span>`}</td><td></td></tr>`; }).join("")}
     </tbody></table></div>
     <form class="add-row acc-form" data-form="acc" style="margin-top:12px">
@@ -1670,6 +1675,8 @@ $app.addEventListener("click", async (e) => {
     }
     case "phraseEdit": ui.phraseEdit = !ui.phraseEdit; render(); return;
     case "proxyClear": ui.proxySid = ""; ui.formFrom = ""; ui.ruleId = null; render(); setTimeout(() => document.getElementById("proxyQ")?.focus()); return;
+    case "rejectStart": ui.rejectId = el.dataset.id; ui.noteOpen = el.dataset.id; render(); { const t = $app.querySelector(`textarea[data-comment="${el.dataset.id}"]`); t?.focus(); t?.closest(".actions")?.querySelector(".rej-confirm")?.scrollIntoView({ block: "nearest", behavior: "smooth" }); } return;
+    case "rejectCancel": ui.rejectId = null; render(); return;
     case "noteToggle": ui.noteOpen = ui.noteOpen === el.dataset.id ? null : el.dataset.id; render(); if (ui.noteOpen) $app.querySelector(`textarea[data-comment="${ui.noteOpen}"]`)?.focus(); return;
     case "moreToggle": { const open = ui.moreOpen === el.dataset.id || ui.rtOpen === el.dataset.id; ui.moreOpen = open ? null : el.dataset.id; if (open) ui.rtOpen = null; render(); return; }
     case "rtToggle": ui.rtOpen = ui.rtOpen === el.dataset.id ? null : el.dataset.id; render(); if (ui.rtOpen) document.querySelector(`.rt-search[data-rt="${ui.rtOpen}"]`)?.focus(); return;
@@ -1785,7 +1792,7 @@ $app.addEventListener("click", async (e) => {
       const result = el.dataset.result;
       const comment = ($app.querySelector(`textarea[data-comment="${r.id}"]`)?.value || "").trim();
       const memo = ($app.querySelector(`textarea[data-memo="${r.id}"]`)?.value || "").trim();
-      if (result === "rejected" && !comment && F("rejectComment")) { ui.noteOpen = el.dataset.id; render(); $app.querySelector(`textarea[data-comment="${el.dataset.id}"]`)?.focus(); toast("반려 사유를 적은 뒤 다시 [반려]를 눌러주세요.", "no"); return; }
+      if (result === "rejected" && !comment && F("rejectComment")) { ui.noteOpen = el.dataset.id; render(); $app.querySelector(`textarea[data-comment="${el.dataset.id}"]`)?.focus(); toast("학생에게 보낼 의견을 먼저 적어 주세요.", "no"); return; }
       load();
       const cur = data.requests.find((x) => x.id === el.dataset.id);
       if (cur.status !== el.dataset.status) { await alertBox(processedMsg(cur)); render(); return; }
@@ -1795,7 +1802,7 @@ $app.addEventListener("click", async (e) => {
         rr.homeroomDecision = { at, name, result, comment, memo };
         rr.status = result === "approved" ? "pending_admin" : "rejected_homeroom";
         rr.history.push({ at, role: HR_TYPE[HR[ui.role].type], name, action: result === "approved" ? "승인" : "반려", comment, memo });
-        ui.openId = null; toast(result === "approved" ? "승인했습니다. 행정실로 넘어갔습니다." : "반려했습니다. 학생 화면에 의견이 표시됩니다.");
+        ui.openId = null; ui.rejectId = null; toast(result === "approved" ? "승인했습니다. 행정실로 넘어갔습니다." : "반려했습니다. 학생 화면에 의견이 표시됩니다.");
       } else {
         if (F("staffRequired") && !data.currentStaff) {
           await alertBox("처리 담당자를 먼저 선택하세요. 화면 위쪽의 처리 담당자에서 이름을 고른 뒤 다시 눌러주세요.");
@@ -1823,7 +1830,7 @@ $app.addEventListener("click", async (e) => {
           rr.status = "rejected_admin";
           rr.history.push({ at, role: "행정실", name, action: "반려", comment, memo });
         }
-        ui.openId = null; toast(result === "approved" ? `${name} 이름으로 승인했습니다. (DSA 처리 확인)` : `${name} 이름으로 반려했습니다.`);
+        ui.openId = null; ui.rejectId = null; toast(result === "approved" ? `${name} 이름으로 승인했습니다. (DSA 처리 확인)` : `${name} 이름으로 반려했습니다.`);
       }
       break;
     }
