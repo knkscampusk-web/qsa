@@ -2554,7 +2554,7 @@ function certNextNumberPreview() {
   const year = new Date().getFullYear();
   const yearCerts = certificates.filter(c => (c.number||'').startsWith(`${year}-`));
   const lastNums = yearCerts.map(c => parseInt((c.number||'').match(/\d+-(\d+)/)?.[1] || '0')).filter(n => !isNaN(n));
-  const last = lastNums.length ? Math.max(...lastNums) : 33;
+  const last = lastNums.length ? Math.max(...lastNums) : 0;   // 해가 바뀌면 1번부터
   return `${year}-${last+1}(교)`;
 }
 
@@ -2733,7 +2733,7 @@ async function certIssueOne(stu, type, bday, courseName, purpose, issuer, mode =
       const cSnap = await t.get(cRef);
       const year = new Date().getFullYear();
       const data = cSnap.exists() ? cSnap.data() : {};
-      const cur = (data.year === year) ? (data.last || 33) : 33;
+      const cur = (data.year === year) ? (data.last || 0) : 0;
       const next = cur + 1;
       t.set(cRef, { last: next, year, updatedAt: serverTimestamp() });
       return `${year}-${next}(교)`;
@@ -3915,7 +3915,7 @@ window.bulkSendExecute = async () => {
         const cSnap = await t.get(cRef);
         const year = new Date().getFullYear();
         const data = cSnap.exists() ? cSnap.data() : {};
-        const next = ((data.year === year) ? (data.last || 33) : 33) + 1;
+        const next = ((data.year === year) ? (data.last || 0) : 0) + 1;
         t.set(cRef, { last: next, year, updatedAt: serverTimestamp() });
         return `${year}-${next}(교)`;
       });
