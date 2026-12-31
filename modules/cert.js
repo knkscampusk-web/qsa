@@ -11,13 +11,20 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { CSS, MARKUP, start } from "./cert/legacy.js";
 import { getLink } from "./settings.js";
+import { ACCESS_REQUEST_URL } from "../core/config.js";
 
 const LIBS = [
   ["XLSX", "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"],
   ["html2canvas", "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"],
   ["jspdf", "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"],
 ];
-const ROSTER = ["cert_roster", "current"];
+// 명단 문서: 정규 cert_roster/current · 윈터 cert_roster/winter · 시즌제로 cert_roster/zero
+//  불러오기는 너구리굴 한 주소로 하고 master(regular/winter/zero)로 어느 마스터 시트인지 고름
+const SEASONS = [
+  { key: "current", master: "regular", label: "정규" },
+  { key: "winter", master: "winter", label: "윈터" },
+  { key: "zero", master: "zero", label: "시즌제로" },
+];
 // DSA 원생 마스터 → 저장할 열 (이 외의 열은 읽고 버림)
 const COLS = { studentId: "학번", name: "성명", gender: "성별", cls: "반", birthday: "생년월일", status: "상태", enterDate: "입소일", leaveDate: "퇴소일" };
 const SKIP_STATUS = new Set(["등록포기"]);
@@ -161,9 +168,11 @@ export async function mount(el, ctx) {
     <div class="card-head dark"><h2>DSA 학생 명단</h2></div>
     <div class="card-body">
       <div class="toolbar" style="margin-bottom:0">
+        <label class="muted" style="display:flex;align-items:center;gap:6px;font-size:13px">명단
+          <select class="input" data-season style="width:auto;min-width:96px">${SEASONS.map((x) => `<option value="${x.key}">${x.label}</option>`).join("")}</select></label>
         <span class="muted" data-roster-info style="flex:1">불러오는 중…</span>
         <a class="btn btn-line" href="#cert-import">기존 발급 이력 가져오기</a>
-        <button class="btn" type="button" data-pull>정규 마스터에서 불러오기</button>
+        <button class="btn" type="button" data-pull>마스터에서 불러오기</button>
         <button class="btn btn-line" type="button" data-pick>엑셀 올리기(예비)</button>
         <span class="muted" style="font-size:12px">또는 엑셀 파일을 이 카드에 끌어다 놓기</span>
         <input type="file" class="file-input" accept=".xlsx,.xls,.csv" data-file tabindex="-1" aria-hidden="true">
@@ -177,14 +186,23 @@ export async function mount(el, ctx) {
   const preview = card.querySelector("[data-preview]");
 
   let current = [];
+  // 고른 과정(정규·윈터·시즌제로) — 이 브라우저에 기억
+  let season = SEASONS[0];
+  try { season = SEASONS.find((x) => x.key === localStorage.getItem("qsa-cert-season")) || SEASONS[0]; } catch (e) { /* 저장소 없음 */ }
+  const seasonSel = card.querySelector("[data-season]");
+  seasonSel.value = season.key;
+  const pullBtn = card.querySelector("[data-pull]");
+  const setPullLabel = () => { pullBtn.textContent = `${season.label} 마스터에서 불러오기`; };
+  setPullLabel();
   async function loadRosterInfo() {
-    const s = await getDoc(doc(db, ...ROSTER));
+    const s = await getDoc(doc(db, "cert_roster", season.key));
     const d = s.exists() ? s.data() : null;
     current = d?.students || [];
-    if (!d) { info.textContent = "아직 올린 명단이 없습니다. DSA에서 '원생 마스터 다운'을 받아 올려주세요."; return; }
+    info.style.color = "";
+    if (!d) { info.textContent = `${season.label} 명단이 아직 없습니다. [${season.label} 마스터에서 불러오기]를 눌러 주세요.`; return; }
     const active = current.filter((x) => x.status === "재원" && !x.missing).length;
     const when = d.updatedAt?.toDate?.().toLocaleString("ko-KR") || "-";
-    info.textContent = `마지막 반영 ${when} · ${d.updatedBy || ""} · 학생 ${current.length}명 (재원 ${active}명)`;
+    info.textContent = `${season.label} · 마지막 반영 ${when} · ${d.updatedBy || ""} · 학생 ${current.length}명 (재원 ${active}명)`;
   }
 
   // ── 원본 화면 (섀도 DOM) ──
@@ -209,13 +227,38 @@ export async function mount(el, ctx) {
   }
   card.querySelector("[data-seal-warn]").hidden = !!sealUrl;
 
-  const api = await start(root, {
+  // 선생님 증명서: 너구리굴에서 '선생님 정보' 탭을 이름으로 찾기 (증명서 권한 확인은 너구리굴이 로그인 토큰으로 함)
+  async function teacherLookup(name) {
+    let url = "";
+    try { url = await getLink(db, "certRoster"); } catch (e) { /* 기본 주소 사용 */ }
+    url = url || ACCESS_REQUEST_URL;
+    if (!url) throw new Error("너구리굴 주소가 없습니다. '관리 › 연결 설정'을 확인하세요.");
+    const idToken = await ctx.auth.currentUser.getIdToken();
+    const r = await (await fetch(url, { method: "POST", body: JSON.stringify({ idToken, action: "teacherLookup", name }) })).json();
+    if (!r.ok) throw new Error(r.error || "찾지 못했습니다");
+    return r.teachers || [];
+  }
+
+  let api = null;
+  seasonSel.addEventListener("change", async () => {
+    if (!api) return;
+    season = SEASONS.find((x) => x.key === seasonSel.value) || SEASONS[0];
+    try { localStorage.setItem("qsa-cert-season", season.key); } catch (e) { /* 저장소 없음 */ }
+    setPullLabel(); preview.hidden = true; preview.replaceChildren();
+    info.textContent = "불러오는 중…";
+    try { await api.setRoster(season.key); await loadRosterInfo(); }
+    catch (e) { info.textContent = `불러오지 못했습니다 (${e.code || e.message}).`; info.style.color = "var(--danger)"; }
+  });
+
+  api = await start(root, {
     db,
     sealUrl,
+    teacherLookup,
     fs: { collection, doc, addDoc, updateDoc, deleteDoc, getDocs, getDoc, setDoc,
           query, orderBy, writeBatch, runTransaction, serverTimestamp, onSnapshot },
   });
   try {
+    api.useRoster(season.key);
     await api.boot(profile);
     await loadRosterInfo();
   } catch (e) {
@@ -256,7 +299,7 @@ export async function mount(el, ctx) {
       const btn = ev.currentTarget;
       btn.disabled = true;
       try {
-        await setDoc(doc(db, ...ROSTER), {
+        await setDoc(doc(db, "cert_roster", season.key), {
           students: merged,
           updatedAt: serverTimestamp(),
           updatedBy: profile.email,
@@ -286,15 +329,17 @@ export async function mount(el, ctx) {
     btn.disabled = true;
     let certRosterUrl = "";
     try { certRosterUrl = await getLink(db, "certRoster"); } catch (e) { /* 아래에서 안내 */ }
-    if (!certRosterUrl) { btn.disabled = false; return showError("명단 불러오기 주소가 아직 없습니다. 관리자가 '관리 › 연결 설정'에서 정규 마스터 Apps Script 주소를 입력해야 합니다."); }
+    if (!certRosterUrl) { btn.disabled = false; return showError("명단 불러오기 주소가 아직 없습니다. 관리자가 '관리 › 연결 설정'에서 정규 마스터 칸에 너구리굴 주소를 입력해야 합니다."); }
     preview.hidden = false;
-    preview.textContent = "정규 마스터에서 불러오는 중…";
+    const sz = season;   // 불러오는 사이 과정을 바꿔도 처음 고른 과정으로 저장되게
+    preview.textContent = `${sz.label} 마스터에서 불러오는 중…`;
     try {
       const idToken = await ctx.auth.currentUser.getIdToken();
-      const res = await fetch(certRosterUrl, { method: "POST", body: JSON.stringify({ idToken }) });
+      const res = await fetch(certRosterUrl, { method: "POST", body: JSON.stringify({ idToken, master: sz.master }) });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || "불러오지 못했습니다");
-      showPreview(data.students || [], data.skipped || 0, `정규 마스터 (${data.tab || "시트"})`);
+      if (season.key !== sz.key) return showError("불러오는 사이 과정을 바꿨습니다. 다시 눌러 주세요.");
+      showPreview(data.students || [], data.skipped || 0, `${sz.label} 마스터 (${data.tab || "시트"})`);
     } catch (e) {
       console.error(e);
       showError(`불러오지 못했습니다: ${e.message}`);
