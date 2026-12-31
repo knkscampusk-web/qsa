@@ -212,9 +212,10 @@ async function populateClassSelect() {
   }
 }
 
+let __rosterDoc = 'current';   // QSA: 명단 문서 — current(정규) / winter(윈터) / zero(시즌제로)
 async function reload() {
-  // QSA: 학생 명단은 DSA 원생 마스터에서 올린 명단 문서 하나(cert_roster/current)에서 읽음 (읽기 1건)
-  const rs = await getDoc(doc(db,'cert_roster','current'));
+  // QSA: 학생 명단은 고른 과정의 명단 문서 하나(cert_roster/{current|winter|zero})에서 읽음 (읽기 1건)
+  const rs = await getDoc(doc(db,'cert_roster',__rosterDoc));
   const roster = rs.exists() ? (rs.data().students || []) : [];
   students = roster.map(r => ({
     id: String(r.studentId), studentId: String(r.studentId), name: r.name || '', gender: r.gender || '',
@@ -2388,6 +2389,44 @@ const CERT_TEXTS = {
   '졸업증명서': '위 학생은 상기 수업기간동안 본 학원을 수료하였음을 증명합니다.',
 };
 
+// QSA: 선생님 증명서 문구 ([퀘타] 증명서 발급 시트 '선생님' 탭과 같음)
+const TEACHER_TEXTS = {
+  '재직증명서': '상기자는 위와 같이 현재 당사에 재직하고 있음을 증명함.',
+  '경력증명서': '상기자의 경력 사항을 증명함.',
+  '퇴직증명서': '위의 사실을 증명함.',
+  '위촉증명서': '상기자는 현재 강남대성기숙학원에 위촉되어있음을 증명함.',
+  '해촉증명서': '위의 사실을 증명함.\n사업자 번호: 607-85-41094',
+  '용역제공확인서': '상기자는 현재 당사에서 강의하고 있음을 증명함.',
+};
+// 선생님 증명서 양식 (A4 세로, 시트 '선생님' 탭 배치: 성명·생년월일 / 주소 / 직위 / 근무기간 → 문구 → 용도 → 날짜 → 주소·학원·대표이사)
+function renderTeacherCertHTML(d) {
+  const esc = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const m = String(d.issuedDate || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+  const dateTxt = m ? `${m[1]}. ${+m[2]}. ${+m[3]}` : esc(d.issuedDate);
+  const row = (k, v) => `<tr><td style="width:130px;padding:14px 0;vertical-align:top">${k} <span style="margin:0 10px">:</span></td><td colspan="3" style="padding:14px 0">${v}</td></tr>`;
+  return `<div style="width:794px;height:1123px;background:#fff;padding:60px 80px;box-sizing:border-box;font-family:'Noto Serif KR','Nanum Myeongjo',serif;color:#000;position:relative">
+    <div style="font-size:14px;letter-spacing:1px">제 ${esc(d.number)} 호</div>
+    <div style="text-align:center;font-size:44px;font-weight:700;margin:80px 0 80px;letter-spacing:18px">${esc(d.type).split('').join(' ')}</div>
+    <div style="padding:0 40px;font-size:19px;line-height:1.6">
+      <table style="border-collapse:collapse;width:100%">
+        <tr><td style="width:130px;padding:14px 0">성      명 <span style="margin:0 10px">:</span></td><td style="width:220px">${esc(d.name)}</td>
+            <td style="width:120px">생년월일 <span style="margin:0 10px">:</span></td><td>${esc(d.birthday)}</td></tr>
+        ${row('주      소', esc(d.address))}
+        ${row('직      위', esc(d.position))}
+        ${row('근무기간', `${esc(d.periodStart)} <span style="margin:0 10px">부터</span> ${esc(d.periodEnd || '현재')} <span style="margin:0 10px">까지</span>`)}
+      </table>
+    </div>
+    <div style="text-align:center;font-size:21px;margin:90px 0;letter-spacing:1px;white-space:pre-line">${esc(d.certText)}</div>
+    <div style="padding:0 40px;font-size:19px;margin:40px 0">용도 <span style="margin:0 10px">:</span> ${esc(d.purpose)}</div>
+    <div style="text-align:center;font-size:21px;margin:60px 0 50px;letter-spacing:2px">${dateTxt}</div>
+    <div style="text-align:right;padding-right:60px;line-height:2">
+      <div style="font-size:16px">경기도 이천시 마장면 서이천로337번길 55</div>
+      <div style="font-size:20px;font-weight:700">강남대성기숙 퀘타(QUETTA) 학원</div>
+      <div style="font-size:22px;font-weight:700;margin-top:6px;white-space:pre">대표이사    김 희 선    (인)</div>
+    </div>
+  </div>`;
+}
+
 // 발급자 이름 로컬 저장 (편의)
 const CERT_ISSUER_KEY = 'quetta_cert_issuer';
 const SEAL_URL = __QSA.sealUrl || ''; // QSA: 직인은 QSA DB(qsa_settings/seal)에서, 권한 계정만 받음 // GitHub 저장소 루트에 seal.png 파일 배포 (index.html과 같은 위치)
@@ -2521,6 +2560,7 @@ function certNextNumberPreview() {
 
 // 증명서 HTML 생성 (A4 세로, 794x1123px) - 원본 스프레드시트 양식
 function renderCertHTML(d) {
+  if (TEACHER_TEXTS[d.type]) return renderTeacherCertHTML(d);   // QSA: 선생님 증명서
   return `<div style="width:794px;height:1123px;background:#fff;padding:60px 80px;box-sizing:border-box;font-family:'Noto Serif KR','Nanum Myeongjo',serif;color:#000;position:relative">
     <!-- 증명서 번호 (좌측 상단) -->
     <div style="font-size:14px;letter-spacing:1px">제 ${d.number} 호</div>
@@ -3028,7 +3068,7 @@ window.reprintCert = async (certId) => {
     course: cert.course,
     periodStart: cert.periodStart, periodEnd: cert.periodEnd,
     purpose: cert.purpose, issuedDate: todayStr,
-    certText: CERT_TEXTS[cert.type],
+    certText: CERT_TEXTS[cert.type] || TEACHER_TEXTS[cert.type], address: cert.address || '', position: cert.position || '',
   });
   try {
     await certOutputPrint(html, {
@@ -3444,7 +3484,7 @@ window.downloadCertPdfForEmail = async () => {
       course: cert.course,
       periodStart: cert.periodStart, periodEnd: cert.periodEnd,
       purpose: cert.purpose, issuedDate: todayStr,
-      certText: CERT_TEXTS[cert.type],
+      certText: CERT_TEXTS[cert.type] || TEACHER_TEXTS[cert.type], address: cert.address || '', position: cert.position || '',
     });
     $('certPdfContainer').innerHTML = html;
     const canvas = await html2canvas($('certPdfContainer').firstElementChild, { scale: 2, backgroundColor: '#fff' });
@@ -3486,7 +3526,7 @@ window.sendCertEmailAuto = async () => {
       course: cert.course,
       periodStart: cert.periodStart, periodEnd: cert.periodEnd,
       purpose: cert.purpose, issuedDate: todayStr,
-      certText: CERT_TEXTS[cert.type],
+      certText: CERT_TEXTS[cert.type] || TEACHER_TEXTS[cert.type], address: cert.address || '', position: cert.position || '',
     });
     $('certPdfContainer').innerHTML = html;
     const canvas = await html2canvas($('certPdfContainer').firstElementChild, { scale: 2, backgroundColor: '#fff' });
@@ -3773,6 +3813,156 @@ window.bulkSendExecute = async () => {
   const __origLookup = window.certLookupStudent;
   window.certLookupStudent = async (...a) => { await __origLookup(...a); __qsaTypeGuard(); };
 
+  // ── QSA: 선생님 증명서 (재직·경력·퇴직·위촉·해촉·용역제공확인서) ──
+  //  · 선생님 정보는 [퀘타] 증명서 발급 시트의 '선생님 정보' 탭에서 이름으로 찾아 채움 (너구리굴 teacherLookup, QSA DB에 따로 저장 안 함)
+  //  · 양식·문구는 그 시트의 '선생님' 탭과 같게. 번호는 학생 증명서와 같은 카운터(2026-N(교))
+  //  · 이력(certificates)에는 kind:'teacher' 와 재출력에 필요한 칸(주소·직위·근무기간)까지 남김
+  const __isT = (t) => !!TEACHER_TEXTS[t];
+  let __tNo = '';
+  const __tVal = (id) => ($(id)?.value || '').trim();
+  const __tEsc = (x) => String(x || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  (function __teacherSetup() {
+    const sel = $('certType'); if (!sel) return;
+    const og = document.createElement('optgroup'); og.label = '선생님';
+    Object.keys(TEACHER_TEXTS).forEach((t) => { const o = document.createElement('option'); o.value = t; o.textContent = t; og.append(o); });
+    sel.append(og);
+    // 학생 전용 칸 (선생님 종류일 때 숨김)
+    const stuBoxes = ['certStudentId', 'certName', 'certClassName', 'certBirthday', 'certCourse'].map((id) => $(id)?.closest('.fg')).filter(Boolean);
+    const box = document.createElement('div');
+    box.id = 'tchBox';
+    box.style.cssText = 'display:none;gap:14px';
+    box.innerHTML = `
+      <div class="fg" style="margin:0"><label>선생님 찾기 <span style="font-size:12px;color:var(--t3);font-weight:400">('선생님 정보' 시트에서 이름으로)</span></label>
+        <div style="display:flex;gap:6px"><input type="text" id="tchFind" placeholder="이름 (두 글자 이상)" style="flex:1"><button type="button" class="btn btn-ghost btn-sm" id="tchFindBtn">검색</button></div>
+        <div id="tchResults" style="margin-top:6px;font-size:13px"></div></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="fg" style="margin:0"><label>성명</label><input type="text" id="tchName"></div>
+        <div class="fg" style="margin:0"><label>생년월일</label><input type="text" id="tchBirth" placeholder="예: 1990.01.01"></div>
+        <div class="fg" style="margin:0;grid-column:1/-1"><label>주소</label><input type="text" id="tchAddr"></div>
+        <div class="fg" style="margin:0"><label>직위</label><input type="text" id="tchPos" placeholder="예: 강사"></div>
+        <div class="fg" style="margin:0"><label>부서 <span style="font-size:11px;color:var(--t3);font-weight:400">(이력 구분용)</span></label><input type="text" id="tchDept"></div>
+        <div class="fg" style="margin:0"><label>근무 시작</label><input type="text" id="tchStart" placeholder="예: 2025.02.17"></div>
+        <div class="fg" style="margin:0"><label>근무 끝 <span style="font-size:11px;color:var(--t3);font-weight:400">(비우면 '현재')</span></label><input type="text" id="tchEnd"></div>
+      </div>`;
+    sel.closest('.fg').after(box);
+    const sync = () => {
+      const t = __isT(sel.value);
+      box.style.display = t ? 'grid' : 'none';
+      stuBoxes.forEach((b) => { b.style.display = t ? 'none' : ''; });
+      const pov = $('certPeriodOverrideBox'); if (t && pov) pov.style.display = 'none';
+    };
+    sel.addEventListener('change', sync);
+    box.addEventListener('input', () => certUpdatePreview());
+    const find = async () => {
+      const q = __tVal('tchFind'), out = $('tchResults');
+      if (q.length < 2) { out.innerHTML = '<span style="color:#D97706">이름을 두 글자 이상 입력하세요</span>'; return; }
+      if (!__QSA.teacherLookup) { out.textContent = '이 화면에서는 선생님 찾기를 쓸 수 없습니다'; return; }
+      out.textContent = '찾는 중…';
+      try {
+        const list = await __QSA.teacherLookup(q);
+        if (!list.length) { out.innerHTML = '<span style="color:#D97706">없습니다 — 아래 칸에 직접 입력해도 됩니다</span>'; return; }
+        out.innerHTML = `<div style="font-size:12px;color:var(--t3);margin-bottom:4px">발급할 줄을 누르세요 (같은 분이 여러 줄이면 입사·퇴사일로 구분)</div>` + list.map((t, i) =>
+          `<div data-tci="${i}" style="padding:6px 8px;border:1px solid var(--warm2);border-radius:6px;margin-top:4px;cursor:pointer">
+            <b>${__tEsc(t.name)}</b> · ${__tEsc(t.position)} · ${__tEsc(t.dept)} <span style="color:var(--t3)">· No.${__tEsc(t.no)} · 입사 ${__tEsc(t.start) || '-'}${t.end ? ' · 퇴사 ' + __tEsc(t.end) : ''}</span></div>`).join('');
+        out.querySelectorAll('[data-tci]').forEach((d) => d.addEventListener('click', () => {
+          const t = list[+d.dataset.tci];
+          $('tchName').value = t.name || ''; $('tchBirth').value = t.birthday || ''; $('tchAddr').value = t.address || '';
+          $('tchPos').value = t.position || ''; $('tchDept').value = t.dept || ''; $('tchStart').value = t.start || ''; $('tchEnd').value = t.end || '';
+          __tNo = t.no || '';
+          out.querySelectorAll('[data-tci]').forEach((x) => { x.style.background = x === d ? 'rgba(0,178,190,.1)' : ''; });
+          if (t.end && sel.value === '재직증명서') toast('퇴사일이 있는 분입니다. 경력증명서나 퇴직증명서가 맞는지 확인하세요.', true);
+          certUpdatePreview();
+        }));
+      } catch (err) { out.innerHTML = `<span style="color:#E74C3C">찾지 못했습니다: ${__tEsc(err.message)}</span>`; }
+    };
+    $('tchFindBtn').addEventListener('click', find);
+    $('tchFind').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); find(); } });
+    sync();
+  })();
+  const __tData = (number, issuedDate) => ({
+    number, type: $('certType').value, name: __tVal('tchName') || '________', birthday: __tVal('tchBirth') || '________',
+    address: __tVal('tchAddr') || '________', position: __tVal('tchPos') || '________',
+    periodStart: __tVal('tchStart') || '________', periodEnd: __tVal('tchEnd') || '현재',
+    purpose: __tVal('certPurpose') || '________', issuedDate, certText: TEACHER_TEXTS[$('certType').value],
+  });
+  const __todayStr = () => { const t = new Date(); return `${t.getFullYear()}년 ${t.getMonth() + 1}월 ${t.getDate()}일`; };
+  // 미리보기·발급·일괄·초기화는 선생님 종류일 때만 가로챔 (학생 증명서는 원래대로)
+  const __origPreview = window.certUpdatePreview;
+  window.certUpdatePreview = () => {
+    if (!__isT($('certType')?.value)) return __origPreview();
+    $('certPreview').innerHTML = `<div style="transform:scale(0.75);transform-origin:top left;width:794px;height:1123px">${renderCertHTML(__tData(certNextNumberPreview(), __todayStr()))}</div>`;
+  };
+  const __origIssue = window.certIssue;
+  window.certIssue = async (mode = 'pdf') => {
+    const type = $('certType').value;
+    if (!__isT(type)) return __origIssue(mode);
+    if (!__tVal('tchName')) return toast('선생님 성명을 입력(또는 찾기)해 주세요.', true);
+    if (!__tVal('tchBirth')) return toast('생년월일을 입력해 주세요.', true);
+    if (!__tVal('tchStart')) return toast('근무 시작일을 입력해 주세요.', true);
+    if (type === '재직증명서' && __tVal('tchEnd')) return toast('근무 끝(퇴사일)이 있으면 재직증명서가 아닙니다. 경력·퇴직증명서로 바꾸거나 근무 끝을 비우세요.', true);
+    const purpose = __tVal('certPurpose'); if (!purpose) return toast('용도를 입력해 주세요.', true);
+    const issuer = __tVal('certIssuer'); if (!issuer) return toast('발급자 이름을 입력해 주세요.', true);
+    let toEmail = null;
+    if (mode === 'email') {
+      toEmail = __tVal('certEmail');
+      if (!toEmail || !toEmail.includes('@')) return toast('이메일 주소를 확인해 주세요.', true);
+      if (!emailConfig?.appsScriptUrl) return toast('Apps Script URL이 설정되지 않았습니다.', true);
+    }
+    const attachFormat = $R.querySelector('input[name="certAttachFormat"]:checked')?.value || 'pdf';
+    try {
+      const number = await runTransaction(db, async (t) => {
+        const cRef = doc(db, 'certConfig', 'counter');
+        const cSnap = await t.get(cRef);
+        const year = new Date().getFullYear();
+        const data = cSnap.exists() ? cSnap.data() : {};
+        const next = ((data.year === year) ? (data.last || 33) : 33) + 1;
+        t.set(cRef, { last: next, year, updatedAt: serverTimestamp() });
+        return `${year}-${next}(교)`;
+      });
+      const d = __tData(number, __todayStr());
+      const html = renderCertHTML(d);
+      const fileBase = `${d.name}_${type}_${number}`;
+      if (mode === 'print') {
+        await certOutputPrint(html, { type, number, studentName: d.name, studentId: '' });
+      } else {
+        $('certPdfContainer').innerHTML = html;
+        const canvas = await html2canvas($('certPdfContainer').firstElementChild, { scale: 2, backgroundColor: '#fff' });
+        const img = canvas.toDataURL('image/png');
+        $('certPdfContainer').innerHTML = '';
+        const pdfOf = () => { const { jsPDF } = window.jspdf; const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }); pdf.addImage(img, 'PNG', 0, 0, 210, 297); return pdf; };
+        if (mode === 'email') {
+          const tpl = { name: d.name, studentId: '', className: __tVal('tchDept'), type, number, course: __tVal('tchDept'),
+            period: `${d.periodStart} ~ ${d.periodEnd}`, purpose, issuedDate: d.issuedDate, attachLabel: attachFormat === 'image' ? '이미지' : 'PDF' };
+          await sendEmailViaAppsScript({
+            toEmail,
+            subject: fillEmailTemplate(emailConfig?.subjectTpl || DEFAULT_SUBJECT_TPL, tpl),
+            body: fillEmailTemplate(emailConfig?.bodyTpl || DEFAULT_BODY_TPL, tpl),
+            attachmentName: `${fileBase}.${attachFormat === 'image' ? 'png' : 'pdf'}`,
+            attachmentBase64: attachFormat === 'image' ? img.split(',')[1] : pdfOf().output('datauristring').split(',')[1],
+          });
+        } else pdfOf().save(`${fileBase}.pdf`);
+      }
+      const record = { kind: 'teacher', number, type, studentId: '', studentName: d.name, className: __tVal('tchDept'),
+        birthday: d.birthday, address: __tVal('tchAddr'), position: __tVal('tchPos'), teacherNo: __tNo,
+        course: __tVal('tchDept'), periodStart: d.periodStart, periodEnd: d.periodEnd, purpose, issuer, issuedAt: serverTimestamp() };
+      if (mode === 'email') { record.emailSentAt = serverTimestamp(); record.emailTo = toEmail; }
+      const ref = await addDoc(collection(db, 'certificates'), record);
+      certificates.unshift({ id: ref.id, ...record, issuedAt: new Date() });
+      certSaveIssuer();
+      certUpdatePreview();
+      toast(`${number} ${mode === 'print' ? '인쇄' : mode === 'email' ? '이메일' : 'PDF'} 발급 완료`);
+    } catch (e) { console.error(e); toast('발급 실패: ' + e.message, true); }
+  };
+  const __origBulk = window.certBulkIssue;
+  window.certBulkIssue = async (mode) => { if (__isT($('certType').value)) return toast('선생님 증명서는 한 분씩 발급합니다.', true); return __origBulk(mode); };
+  const __origReset = window.certReset;
+  window.certReset = () => {
+    ['tchFind', 'tchName', 'tchBirth', 'tchAddr', 'tchPos', 'tchDept', 'tchStart', 'tchEnd'].forEach((id) => { if ($(id)) $(id).value = ''; });
+    if ($('tchResults')) $('tchResults').innerHTML = '';
+    __tNo = '';
+    __origReset();
+  };
+
   // ── QSA 입구 ──
   return {
     async boot(profile) {
@@ -3783,5 +3973,7 @@ window.bulkSendExecute = async () => {
       switchTab('vCert');
     },
     async refresh() { await reload(); renderCert(); __qsaTypeGuard(); },
+    useRoster(key) { __rosterDoc = key; },   // 부팅 전에 고르기 (다시 그리지 않음)
+    async setRoster(key) { __rosterDoc = key; await reload(); renderCert(); __qsaTypeGuard(); },
   };
 }
