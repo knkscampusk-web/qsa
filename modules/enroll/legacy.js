@@ -527,6 +527,38 @@ function winDashRender(){
       <td class="mono">${cap||'—'}</td>
       <td class="mono">${pct(b.등록인원,cap)}</td></tr>`;}).join('');
   const capT=['M','F'].reduce((n,g)=>n+capOf(0,g)+capOf(1,g),0);
+  const _desc=$R.getElementById('winDashDesc');
+  if(_desc) _desc.textContent = after
+    ? '개강후 등록 — 등록·환불은 경영지원 일일명단, 학생별 과정·성별은 윈터 마스터(윈터명단·환불 탭) 기준입니다. 표는 등록현황 시트의 개강후 등록 칸과 같은 모양입니다.'
+    : '접수는 접수대장, 등록·환불·완납은 경영지원 일일명단 기준입니다. 성별은 수험번호로 접수대장과 맞춥니다.';
+  if(after){
+    // 등록현황 시트 '개강후 등록' 블록과 같은 모양: 반·정원 | 전일등록·등록·환불·등록계 | 남(전일·등록·환불·소계) | 여(전일·등록·환불·소계)
+    const BAN=['1-1','2-1'];
+    const np=v=>WINR.noPrev?'–':v;
+    const cell=(v,isNeg)=> isNeg ? (v?`<b>${-v}</b>`:'') : (v||'');
+    const rowOf=(b,i)=>{
+      const pM=(b.누적남||0)-(b.regM||0)+(b.refM||0), pF=(b.누적여||0)-(b.regF||0)+(b.refF||0);
+      return { course:b.course, ban:BAN[i]||'', cap:capOf(i,'M')+capOf(i,'F'),
+        prev:b.전일등록||0, reg:(b.regM||0)+(b.regF||0), ref:(b.refM||0)+(b.refF||0), tot:b.등록인원||0,
+        pM, rM:b.regM||0, fM:b.refM||0, sM:b.누적남||0, pF, rF:b.regF||0, fF:b.refF||0, sF:b.누적여||0 };
+    };
+    const R=WINR.rows.map(rowOf);
+    const S=R.reduce((a,x)=>{ for(const k of ['cap','prev','reg','ref','tot','pM','rM','fM','sM','pF','rF','fF','sF']) a[k]=(a[k]||0)+x[k]; return a; },{});
+    const line=(x,sum)=>`<tr${sum?' class="sum"':''}>
+      <td><b>${sum?'소계':x.course}</b></td><td class="mono">${sum?'':x.ban}</td><td class="mono">${x.cap||'—'}</td>
+      <td class="mono grp">${np(x.prev)}</td><td class="mono">${cell(x.reg)}</td><td class="mono ${x.ref?'neg':''}">${cell(x.ref,1)}</td><td class="mono"><b>${x.tot}</b></td>
+      <td class="mono grp">${np(x.pM)}</td><td class="mono">${cell(x.rM)}</td><td class="mono ${x.fM?'neg':''}">${cell(x.fM,1)}</td><td class="mono"><b>${x.sM}</b></td>
+      <td class="mono grp">${np(x.pF)}</td><td class="mono">${cell(x.rF)}</td><td class="mono ${x.fF?'neg':''}">${cell(x.fF,1)}</td><td class="mono"><b>${x.sF}</b></td></tr>`;
+    $R.getElementById('winDashTable').innerHTML=
+      `<table class="tbl winTbl"><thead>
+        <tr class="grphead"><th></th><th></th><th></th>
+          <th class="grp" colspan="4">등록</th><th class="grp" colspan="4">남</th><th class="grp" colspan="4">여</th></tr>
+        <tr><th>과정</th><th>반</th><th>정원</th>
+          <th class="grp">전일등록</th><th>등록</th><th>환불</th><th>등록계</th>
+          <th class="grp">전일등록</th><th>등록-남</th><th>환불-남</th><th>소계-남</th>
+          <th class="grp">전일등록</th><th>등록-여</th><th>환불-여</th><th>소계-여</th></tr>
+      </thead><tbody>${R.map(x=>line(x)).join('')}${line(S,true)}</tbody></table>`;
+  } else
   $R.getElementById('winDashTable').innerHTML=
     `<table class="tbl winTbl"><thead>
       <tr class="grphead"><th></th><th class="grp">접수</th>
