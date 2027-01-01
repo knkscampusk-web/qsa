@@ -2245,6 +2245,13 @@ function openDateOf(season){
 }
 function updateSplitTag(){
   const base=$R.getElementById('baseDate').value;
+  // 기입 버튼 이름: 윈터 개강 후면 '윈터 마스터에 …' (실제 기입 위치와 같게)
+  try{
+    const src=wlSrcName(base);
+    const b1=$R.getElementById('winRegBtn2'), b2=$R.getElementById('winRefBtn2');
+    if(b1) b1.textContent=`${src}에 등록 기입`;
+    if(b2) b2.textContent=`${src}에 환불 기입`;
+  }catch(e){ /* 설정 읽기 전 */ }
   const season=$R.getElementById('season').value;
   const open=openDateOf(season);
   const post = open && base && base>=open;
