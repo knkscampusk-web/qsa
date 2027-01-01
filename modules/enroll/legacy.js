@@ -222,10 +222,10 @@ async function winWbPreview(mode){
   const note=$R.getElementById('gsNote');
   const date=$R.getElementById('baseDate').value;
   if(!date){ toast('기준 날짜를 먼저 선택하세요'); return; }
-  note.textContent='명단·접수대장 불러오는 중…';
+  note.textContent=`명단·${wlSrcName(date)} 불러오는 중…`;
   try{
-    const rows = wlLedger() || (await fetchSheet(wlWhich())).rows;
-    setWlLedger(rows);
+    const rows = wlLedger(date) || (await fetchSheet(wlWhich(date))).rows;
+    setWlLedger(rows, date);
     const daily = (STATE.daily && STATE.daily.winter && STATE.daily.season===_seasonNow() && STATE.daily.fileDate===date)
                 ? STATE.daily : await buildDailyFromSb(date);
     STATE.daily = daily;
@@ -267,7 +267,10 @@ async function winWbPreview(mode){
 
     WINWB={ mode, date, items };
     const n=k=>items.filter(i=>i.state===k).length;
-    $R.getElementById('winWbTitle').textContent = mode==='ref' ? '접수대장 환불 기입 미리보기' : '접수대장 등록 기입 미리보기';
+    const _src=wlSrcName(date);
+    $R.getElementById('winWbTitle').textContent = mode==='ref' ? `${_src} 환불 기입 미리보기` : `${_src} 등록 기입 미리보기`
+      + (winAfterOpen(date) ? '' : '');
+    if(winAfterOpen(date) && mode==='ref') $R.getElementById('winWbTitle').textContent += ' (윈터명단 → 환불 탭으로 줄 옮김)';
     $R.getElementById('winWbSummary').innerHTML =
       `✅ 기입 ${n('기입')} · ⏭ 건너뜀 ${n('건너뜀')} · ⚠ 명단에 없음 ${n('없음')}`
       + (n('구분불명')?` · <span style="color:var(--red)">⚠ 구분불명 ${n('구분불명')}</span>`:'');
@@ -282,7 +285,7 @@ async function winWbPreview(mode){
           <td class="mono">${i.cols.join('·')||'—'}</td><td class="mono">${i.now}</td></tr>`).join('')
       + `</tbody>`;
     $R.getElementById('winWbApplyBtn').disabled = n('기입')===0;
-    $R.getElementById('winWbApplyBtn').textContent = `접수대장에 ${n('기입')}건 기입 실행`;
+    $R.getElementById('winWbApplyBtn').textContent = `${wlSrcName(date)}에 ${n('기입')}건 기입 실행`;
     $R.getElementById('winWbApplyNote').textContent='';
     $R.getElementById('winWbPanel').style.display='block';
     note.innerHTML=`✅ ${mode==='ref'?'환불':'등록'} ${items.length}건 미리보기`;
@@ -307,13 +310,13 @@ if(_wwa) _wwa.onclick=async()=>{
   const lines=[];
   try{
     for(const kind of Object.keys(groups)){
-      const j=await gsWriteSids(isZero()? { action:'zeroReg', kind, wy, wm, wd, tab:ZERO_TABS.receiptTab } : { action:'winterReg', kind, wy, wm, wd },
-        groups[kind], `접수대장 ${kind} 기입`,
+      const j=await gsWriteSids(isZero()? { action:'zeroReg', kind, wy, wm, wd, tab:ZERO_TABS.receiptTab } : { action:'winterReg', kind, wy, wm, wd, master:winAfterOpen(WINWB.date) },
+        groups[kind], `${wlSrcName(WINWB.date)} ${kind} 기입`,
         (n,t)=>{ out.textContent = t>1 ? `${kind} 기입 중… ${n}/${t}` : `${kind} 기입 중…`; });
       lines.push(`${kind}: 기입 ${j.written.length}${j.skipped.length?` · 건너뜀 ${j.skipped.length}`:''}${j.notFound.length?` · 없음 ${j.notFound.length}`:''}`);
     }
     out.innerHTML='✅ '+lines.join('\n');
-    setWlLedger(null);   // 다음 집계는 새로 읽는다
+    setWlLedger(null, WINWB.date);   // 다음 집계는 새로 읽는다
   }catch(e){
     out.innerHTML=`<span style="color:var(--red)">⚠ ${e.message||e}</span>\n`+(lines.length?lines.join('\n'):'');
   }finally{ _wwa.disabled=false; }
@@ -326,9 +329,9 @@ let WINR=null;
 async function winRosterRun(date, note){
   if(isZero()) return zeroRosterRun(date, note);
   try{
-    note.textContent='접수대장·일일명단 집계 중…';
-    const rows = STATE.winterLedger || (await fetchSheet('winter')).rows;
-    STATE.winterLedger = rows;
+    note.textContent=`${wlSrcName(date)}·일일명단 집계 중…`;
+    const rows = wlLedger(date) || (await fetchSheet(wlWhich(date))).rows;
+    setWlLedger(rows, date);
     const daily = STATE.daily && STATE.daily.winter && STATE.daily.season===_seasonNow() && STATE.daily.fileDate===date
                 ? STATE.daily : await buildDailyFromSb(date);
     STATE.daily = daily;
@@ -1984,9 +1987,13 @@ function zeroParseTerm(term){
   // 시즌제로·정규는 선금/잔금/완납 개념이 없다 — 납부는 전부 '등록'
   return { course:'', kind:'등록', raw:t };
 }
-const wlLedger=()=> isZero()? STATE.zeroLedger : STATE.winterLedger;
-const setWlLedger=v=>{ if(isZero()) STATE.zeroLedger=v; else STATE.winterLedger=v; };
-const wlWhich=()=> isZero()? 'zero' : 'winter';
+// 윈터 개강 후(설정 '윈터 개강일'보다 뒤)는 접수대장 대신 윈터 마스터(윈터명단·환불 탭)에 기입·집계
+const winAfterOpen=d=> !isZero() && !!(CFG.openWin && d && d>CFG.openWin);
+const wlWhich=d=> isZero()? 'zero' : (winAfterOpen(d) ? 'winterMaster' : 'winter');
+const wlSrcName=d=> isZero()? '접수대장' : (winAfterOpen(d) ? '윈터 마스터' : '접수대장');
+// 캐시는 어느 시트에서 읽었는지와 함께 둔다(개강 전후가 섞이지 않게)
+const wlLedger=d=> isZero()? STATE.zeroLedger : (STATE.winterLedgerWhich===wlWhich(d) ? STATE.winterLedger : null);
+const setWlLedger=(v,d)=>{ if(isZero()) STATE.zeroLedger=v; else { STATE.winterLedger=v; STATE.winterLedgerWhich=v ? wlWhich(d) : null; } };
 // 윈터 rawlog 열 — packRows/unpackRows 가 배열만 다루므로 순서가 곧 스키마다.
 const WIN_RAW_COLS=['날짜','구분','학년','계열','반','접수','접수 계',
   '등록-남','환불-남','등록-여','환불-여','완납','완납계','등록인원','누적남','누적여','작성자'];
@@ -2097,7 +2104,7 @@ if(_winRegBtn) _winRegBtn.onclick=async()=>{
   _winRegBtn.disabled=true; out.textContent='기입 중…';
   try{
     const kind=$R.getElementById('winRegKind').value;
-    const j=await gsWriteSids(isZero()? { action:'zeroReg', kind, wy, wm, wd, tab:ZERO_TABS.receiptTab } : { action:'winterReg', kind, wy, wm, wd }, sids, '접수대장 기입',
+    const j=await gsWriteSids(isZero()? { action:'zeroReg', kind, wy, wm, wd, tab:ZERO_TABS.receiptTab } : { action:'winterReg', kind, wy, wm, wd, master:winAfterOpen(d) }, sids, `${wlSrcName(d)} 기입`,
       (n,t)=>{ if(t>1) out.textContent=`기입 중… ${n}/${t}`; });
     const part=[];
     if(j.written.length)  part.push(`기입 <b>${j.written.length}</b>건 (${j.written.join(', ')})`);
@@ -2584,11 +2591,12 @@ $R.getElementById('gsLoadBtn').onclick=async()=>{
   if(isWL()){
     // 윈터·시즌제로는 마스터가 없다. 접수대장이 명단이자 접수현황 소스.
     try{
-      const j=await fetchSheet(wlWhich());
-      setWlLedger(j.rows);
+      const _d=$R.getElementById('baseDate').value;
+      const j=await fetchSheet(wlWhich(_d));
+      setWlLedger(j.rows, _d);
       setLed('master');
-      note.innerHTML=`✅ 접수대장 ${j.sheet} ${j.count}행 불러옴`;
-      toast('✅ 접수대장 불러오기 완료');
+      note.innerHTML=`✅ ${wlSrcName(_d)} ${j.sheet} ${j.count}행 불러옴`;
+      toast(`✅ ${wlSrcName(_d)} 불러오기 완료`);
     }catch(e){
       console.error(e);
       note.innerHTML=`<span style="color:var(--red)">⚠ 접수대장 불러오기 실패: ${e.message||e}</span>`;
